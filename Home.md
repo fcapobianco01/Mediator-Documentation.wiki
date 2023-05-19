@@ -88,7 +88,33 @@
 | selinux_vm_enough_memory          | external->monitor |
 | selinux_msg_queue_msgsnd          | external->monitor |
 
+|Hook Function                      |     Gap Flow      |
+|-----------------------------------|-------------------| 
+| selinux_file_open                 |  input->monitor   |
+| selinux_file_send_sigiotask       |  input->monitor   |
+| selinux_key_permission            |  input->monitor   |
+| selinux_task_kill                 |  input->monitor   |
+| selinux_socket_sock_rcv_skb       |  input->monitor   |
+| selinux_xfrm_policy_lookup        |  input->monitor   |
+| selinux_syslog                    |  input->monitor   |
+| selinux_task_wait                 |  input->monitor   |
+| selinux_xfrm_state_pol_flow_match |  input->monitor   |
+| selinux_msg_queue_msgrcv          |  input->monitor   |
+| selinux_capable                   |  input->monitor   |
+| selinux_inode_getxattr            |  input->monitor   |
+| selinux_socket_unix_may_send      |  input->monitor   |
+| selinux_ptrace_traceme            |  input->monitor   |
+| selinux_socket_unix_stream_connect|  input->monitor   |
+| selinux_capset                    |  input->monitor   |
 
+
+### Object Lookup
+
+|Hook Function                      |      Gap Flow        |
+|-----------------------------------|----------------------| 
+| selinux_task_create               |  external->monitor   |
+| selinux_task_wait                 |  external->monitor   |
+| selinux_ptrace_traceme            |  external->monitor   |
 
 
 ### Creation
