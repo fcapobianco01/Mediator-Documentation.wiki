@@ -6,105 +6,90 @@
 |Hook Function                      |     Gap Flow      |
 |-----------------------------------|-------------------| 
 | selinux_netlink_send              | external->monitor |                         
-|               | external->monitor |
-|               | external->monitor |
-|               | external->monitor |
-|               | external->monitor |
-|               | external->monitor |
-|               | external->monitor |
-|               | external->monitor |
-|               | external->monitor |
-|               | external->monitor |
-|               | external->monitor |
-|               | external->monitor |
-|               | external->monitor |
-|               | external->monitor |
-|               | external->monitor |
-selinux_file_ioctl x2
-selinux_inode_permission x2
-selinux_socket_getpeername
-selinux_file_receive x2
-selinux_inode_rename x5
-selinux_shm_shmat
-selinux_task_getpgid
-selinux_kernel_act_as
-selinux_inode_symlink x3
-selinux_mmap_file x3
-selinux_task_getsid
-selinux_sem_alloc_security
-selinux_set_mnt_opts x3
-selinux_shm_associate
-selinux_file_lock x2
-selinux_getprocattr
-selinux_file_fcntl x2
-selinux_msg_queue_associate
-selinux_kernel_module_request
-selinux_inode_rmdir x2
-selinux_socket_create
-selinux_umount
-selinux_socket_getsockname
-selinux_task_stioprio
-selinux_task_kill
-selinux_inode_link x2
-selinux_task_setscheduler
-selinux_shm_shmctl x2
-selinux_inode_listxattr
-selinux_socket_bind
-selinux_task_setpgid
-selinux_inode_removexattr
-selinux_mount x2
-selinux_task_stetrlimit
-selinux_socket_recvmsg
-selinux_inode_mknod x3
-selinux_task_create
-selinux_sem_semop
-selinux_sb_kern_mount x4
-selinux_inode_getattr
-selinux_task_movememory
-selinux_socket_connect
-selinux_syslog
-selinux_inode_getsecctx x2
-selinux_sem_semctl x2
-selinux_socket_setsockopt
-selinux_capget
-selinux_file_permission x2
-selinux_quota_on
-selinux_file_mprotect x6
-selinux_sem_associate
-selinux_ipc_permission
-selinux_inode_readlink
-selinx_socket_shutdown
-selinux_msg_queue_alloc_security
-selinux_tun_dev_attack_queue
-selinux_msg_queue_msgctl x2
-selinux_secmark_relabel_packet
-selinux_shm-alloc_security
-selinux_sb_statfs
-selinux_inode_setxattr x3
-selinux_inode_unlink x2
-selinux_tun_dev_open x2
-selinux_kernel_create_files_as
-selinux_inode_getxattr
-selinux_socket_getsockopt
-selinux_ptrace_access_check x2
-selinux_socket_listen
-selinux_task_getscheduler
-selinux_quotactl
-selinux_socket_sendmsg
-selinux_socket_accept
-selinux_inode_setattr
-selinux_inode_getsecurity x2
-selinux_setprocattr
-selinux_task_getioprio
-selinux_inode_follow_link
-selinux_inode_mkdir x3
-selinux_inode_create x3
-selinux_vm_enough_memory x2
-selinux_msg_queue_msgsnd x2
+| selinux_file_ioctl                | external->monitor |
+| selinux_inode_permission          | external->monitor |
+| selinux_socket_getpeername        | external->monitor |
+| selinux_file_receive              | external->monitor |
+| selinux_inode_rename              | external->monitor |
+| selinux_shm_shmat                 | external->monitor |
+| selinux_task_getpgid              | external->monitor |
+| selinux_kernel_act_as             | external->monitor |
+| selinux_inode_symlink             | external->monitor |
+| selinux_mmap_file                 | external->monitor |
+| selinux_task_getsid               | external->monitor |
+| selinux_sem_alloc_security        | external->monitor |
+| selinux_set_mnt_opts              | external->monitor |
+| selinux_shm_associate             | external->monitor |
+| selinux_file_lock                 | external->monitor |
+| selinux_getprocattr               | external->monitor |
+| selinux_file_fcntl                | external->monitor |
+| selinux_msg_queue_associate       | external->monitor |
+| selinux_kernel_module_request     | external->monitor |
+| selinux_inode_rmdir               | external->monitor |
+| selinux_socket_create             | external->monitor |
+| selinux_umount                    | external->monitor |
+| selinux_socket_getsockname        | external->monitor |
+| selinux_task_stioprio             | external->monitor |
+| selinux_task_kill                 | external->monitor |
+| selinux_inode_link                | external->monitor |
+| selinux_task_setscheduler         | external->monitor |
+| selinux_shm_shmctl                | external->monitor |
+| selinux_inode_listxattr           | external->monitor |
+| selinux_socket_bind               | external->monitor |
+| selinux_task_setpgid              | external->monitor |
+| selinux_inode_removexattr         | external->monitor |
+| selinux_mount                     | external->monitor |
+| selinux_task_stetrlimit           | external->monitor |
+| selinux_socket_recvmsg            | external->monitor |
+| selinux_inode_mknod               | external->monitor |
+| selinux_task_create               | external->monitor |
+| selinux_sem_semop                 | external->monitor |
+| selinux_sb_kern_mount             | external->monitor |
+| selinux_inode_getattr             | external->monitor |
+| selinux_task_movememory           | external->monitor |
+| selinux_socket_connect            | external->monitor |
+| selinux_syslog                    | external->monitor |
+| selinux_inode_getsecctx           | external->monitor |
+| selinux_sem_semctl                | external->monitor |
+| selinux_socket_setsockopt         | external->monitor |
+| selinux_capget                    | external->monitor |
+| selinux_file_permission           | external->monitor |
+| selinux_quota_on                  | external->monitor |
+| selinux_file_mprotect             | external->monitor |
+| selinux_sem_associate             | external->monitor |
+| selinux_ipc_permission            | external->monitor |
+| selinux_inode_readlink            | external->monitor |
+| selinx_socket_shutdown            | external->monitor |
+| selinux_msg_queue_alloc_security  | external->monitor |
+| selinux_tun_dev_attack_queue      | external->monitor |
+| selinux_msg_queue_msgctl          | external->monitor |
+| selinux_secmark_relabel_packet    | external->monitor |
+| selinux_shm_alloc_security        | external->monitor |
+| selinux_sb_statfs                 | external->monitor |
+| selinux_inode_setxattr            | external->monitor |
+| selinux_inode_unlink              | external->monitor |
+| selinux_tun_dev_open              | external->monitor |
+| selinux_kernel_create_files_as    | external->monitor |
+| selinux_inode_getxattr            | external->monitor |
+| selinux_socket_getsockopt         | external->monitor |
+| selinux_ptrace_access_check       | external->monitor |
+| selinux_socket_listen             | external->monitor |
+| selinux_task_getscheduler         | external->monitor |
+| selinux_quotactl                  | external->monitor |
+| selinux_socket_sendmsg            | external->monitor |
+| selinux_socket_accept             | external->monitor |
+| selinux_inode_setattr             | external->monitor |
+| selinux_inode_getsecurity         | external->monitor |
+| selinux_setprocattr               | external->monitor |
+| selinux_task_getioprio            | external->monitor |
+| selinux_inode_follow_link         | external->monitor |
+| selinux_inode_mkdir               | external->monitor |
+| selinux_inode_create              | external->monitor |
+| selinux_vm_enough_memory          | external->monitor |
+| selinux_msg_queue_msgsnd          | external->monitor |
 
-<!--EndFragment-->
-</body>
-</html>
+
+
 
 ### Creation
 |Hook Function                      |  Source              |  Gap Flow |
