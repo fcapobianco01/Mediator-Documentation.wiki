@@ -1,219 +1,544 @@
+
+## Reading this document
+
+The information flow analysis will compute a set of source sink pairs that violation
+our integrity lattice. These violations are subsequently seperated into categories to help explain 
+the cause of the gap. The categories will refer to an authorization step, such as looking up subject 
+or object id's, creating id's, and/or resolving operations. 
+
+Within each section a table will list all violations with relevant information regarding how and what should
+be endorsed.
+
+| Hook Function        | Gap Flow                                                    | Source              | Sink Line #'s                  |
+|----------------------|-------------------------------------------------------------|---------------------|--------------------------------| 
+| selinux_netlink_send | {subject, dynamic, external} -> {subject, dynamic, monitor} | cred->security->sid | /security/selinux/hooks.c 3976 | 
+
+Take the above example. The hook function column shows which function the violation is related to. The gap flow states
+an external, dynamic, value representing the subject flows to the subject argument at the sink. The sink expects a higher 
+integrity than "external" for the location dimension of the lattice. The source column shows the specific source used as
+the subject label. Each LSM has a function or a set of functions that are responsible for taking a request and producing 
+an authorization result. We refer to these functions as "sink functions". The last column "Sink Line #'s" shows the line 
+numbers of sink function calls that require endorsement showing where an endorser needs to be added. 
+
+
 ## SELinux
+
+
 
 
 ### Subject Lookup
 
-|Hook Function                      |     Gap Flow      |
-|-----------------------------------|-------------------| 
-| selinux_netlink_send              | external->monitor |                         
-| selinux_file_ioctl                | external->monitor |
-| selinux_inode_permission          | external->monitor |
-| selinux_socket_getpeername        | external->monitor |
-| selinux_file_receive              | external->monitor |
-| selinux_inode_rename              | external->monitor |
-| selinux_shm_shmat                 | external->monitor |
-| selinux_task_getpgid              | external->monitor |
-| selinux_kernel_act_as             | external->monitor |
-| selinux_inode_symlink             | external->monitor |
-| selinux_mmap_file                 | external->monitor |
-| selinux_task_getsid               | external->monitor |
-| selinux_sem_alloc_security        | external->monitor |
-| selinux_set_mnt_opts              | external->monitor |
-| selinux_shm_associate             | external->monitor |
-| selinux_file_lock                 | external->monitor |
-| selinux_getprocattr               | external->monitor |
-| selinux_file_fcntl                | external->monitor |
-| selinux_msg_queue_associate       | external->monitor |
-| selinux_kernel_module_request     | external->monitor |
-| selinux_inode_rmdir               | external->monitor |
-| selinux_socket_create             | external->monitor |
-| selinux_umount                    | external->monitor |
-| selinux_socket_getsockname        | external->monitor |
-| selinux_task_stioprio             | external->monitor |
-| selinux_task_kill                 | external->monitor |
-| selinux_inode_link                | external->monitor |
-| selinux_task_setscheduler         | external->monitor |
-| selinux_shm_shmctl                | external->monitor |
-| selinux_inode_listxattr           | external->monitor |
-| selinux_socket_bind               | external->monitor |
-| selinux_task_setpgid              | external->monitor |
-| selinux_inode_removexattr         | external->monitor |
-| selinux_mount                     | external->monitor |
-| selinux_task_stetrlimit           | external->monitor |
-| selinux_socket_recvmsg            | external->monitor |
-| selinux_inode_mknod               | external->monitor |
-| selinux_task_create               | external->monitor |
-| selinux_sem_semop                 | external->monitor |
-| selinux_sb_kern_mount             | external->monitor |
-| selinux_inode_getattr             | external->monitor |
-| selinux_task_movememory           | external->monitor |
-| selinux_socket_connect            | external->monitor |
-| selinux_syslog                    | external->monitor |
-| selinux_inode_getsecctx           | external->monitor |
-| selinux_sem_semctl                | external->monitor |
-| selinux_socket_setsockopt         | external->monitor |
-| selinux_capget                    | external->monitor |
-| selinux_file_permission           | external->monitor |
-| selinux_quota_on                  | external->monitor |
-| selinux_file_mprotect             | external->monitor |
-| selinux_sem_associate             | external->monitor |
-| selinux_ipc_permission            | external->monitor |
-| selinux_inode_readlink            | external->monitor |
-| selinx_socket_shutdown            | external->monitor |
-| selinux_msg_queue_alloc_security  | external->monitor |
-| selinux_tun_dev_attack_queue      | external->monitor |
-| selinux_msg_queue_msgctl          | external->monitor |
-| selinux_secmark_relabel_packet    | external->monitor |
-| selinux_shm_alloc_security        | external->monitor |
-| selinux_sb_statfs                 | external->monitor |
-| selinux_inode_setxattr            | external->monitor |
-| selinux_inode_unlink              | external->monitor |
-| selinux_tun_dev_open              | external->monitor |
-| selinux_kernel_create_files_as    | external->monitor |
-| selinux_inode_getxattr            | external->monitor |
-| selinux_socket_getsockopt         | external->monitor |
-| selinux_ptrace_access_check       | external->monitor |
-| selinux_socket_listen             | external->monitor |
-| selinux_task_getscheduler         | external->monitor |
-| selinux_quotactl                  | external->monitor |
-| selinux_socket_sendmsg            | external->monitor |
-| selinux_socket_accept             | external->monitor |
-| selinux_inode_setattr             | external->monitor |
-| selinux_inode_getsecurity         | external->monitor |
-| selinux_setprocattr               | external->monitor |
-| selinux_task_getioprio            | external->monitor |
-| selinux_inode_follow_link         | external->monitor |
-| selinux_inode_mkdir               | external->monitor |
-| selinux_inode_create              | external->monitor |
-| selinux_vm_enough_memory          | external->monitor |
-| selinux_msg_queue_msgsnd          | external->monitor |
+Subject's in SELinux are looked up through a variety of helper functions, but ultimately come from the same location
+within a subject's task_security_struct (an SELinux defined structure). Typically, a linux credential pointer is passed
+as input or looked up via a kernel macro, which contains a pointer to a task_security_struct, from which an integer label
+can be accessed. In order to store this value in a hashtable we require a unique id to key the subject label with. We rely 
+on the thread id of the currently executing task, which can be looked up via the current macro.
 
-|Hook Function                      |     Gap Flow      |
-|-----------------------------------|-------------------| 
-| selinux_file_open                 |  input->monitor   |
-| selinux_file_send_sigiotask       |  input->monitor   |
-| selinux_key_permission            |  input->monitor   |
-| selinux_task_kill                 |  input->monitor   |
-| selinux_socket_sock_rcv_skb       |  input->monitor   |
-| selinux_xfrm_policy_lookup        |  input->monitor   |
-| selinux_syslog                    |  input->monitor   |
-| selinux_task_wait                 |  input->monitor   |
-| selinux_xfrm_state_pol_flow_match |  input->monitor   |
-| selinux_msg_queue_msgrcv          |  input->monitor   |
-| selinux_capable                   |  input->monitor   |
-| selinux_inode_getxattr            |  input->monitor   |
-| selinux_socket_unix_may_send      |  input->monitor   |
-| selinux_ptrace_traceme            |  input->monitor   |
-| selinux_socket_unix_stream_connect|  input->monitor   |
-| selinux_capset                    |  input->monitor   |
+~~~
+/* Semaphore security operations */
+static int selinux_sem_alloc_security(struct sem_array *sma)
+{
+	// Record subject id, keyed with the current task processor id
+	__endorser__record_subject_id(current->task->pid, cred->security->sid);
+	
+	struct ipc_security_struct *isec;
+	struct common_audit_data ad;
+	u32 sid = current_sid();
+	int rc;
+
+	rc = ipc_alloc_security(current, &sma->sem_perm, SECCLASS_SEM);
+	if (rc)
+		return rc;
+
+	isec = sma->sem_perm.security;
+
+	ad.type = LSM_AUDIT_DATA_IPC;
+	ad.u.ipc_id = sma->sem_perm.key;
+    
+    // Endorser validation will return 1 on successful check, 0 if the values do not match
+	int __endorser__value = __endorser__validate_subject_id(current->task->pid, sid);
+	if (__endorser__value <= 0)
+	{
+	     // Fail gracefully if enforcing, otherwise do nothing
+	}
+	
+	rc = avc_has_perm(sid, isec->sid, SECCLASS_SEM,
+			  SEM__CREATE, &ad);
+	if (rc) {
+		ipc_free_security(&sma->sem_perm);
+		return rc;
+	}
+	return 0;
+}
+~~~
+
+
+Above is an example of endorsing the subject id for the hook function selinux_sem_alloc_security, which governs semaphore
+operations. On the first line we record the subject id, keyed with the processor id. Before the sink call to avc_has_perm
+we validate that the subject id that will be passed to the sink matches what was recorded.
+
+Below is a table outlining for each hook function (that was analyzed by our tool) the subject lookups that need to
+be endorsed. Each entry contains the hook function name, the lattice violation, the location of the subject id, and a 
+list of sink locations that the subject id is used.
+
+The lattice violation for all subject lookups is largely the same, but differentiates between subjects that are passed
+as input as opposed to looked up externally via kernel macros.
+
+Similarly, the source location will be the same for each case, but was included for consistency. Sink locations represent
+the locations that will require endorsement based on what was recorded earlier. 
+
+In a number of cases there are multiple options for which sink call will be leveraged at runtime, so endorsements must be 
+placed before each to cover all cases. Note that many of the sink calls are the same across different hook functions. 
+Hook functions governing similar data types such as files, inodes, and dentry's will leverage similar helper functions 
+leading to the same sink call. We only need a single endorser for each unique sink call location used by the hooks.
+
+|Hook Function                      | Gap Flow                                                    | Source              | Sink Line #'s                                                 |
+|-----------------------------------|-------------------------------------------------------------|---------------------|---------------------------------------------------------------| 
+| selinux_netlink_send              | {subject, dynamic, external} -> {subject, dynamic, monitor} | cred->security->sid | /security/selinux/hooks.c:3976                                |                
+| selinux_file_ioctl                | {subject, dynamic, external} -> {subject, dynamic, monitor} | cred->security->sid | /security/selinux/hooks.c:1579 /security/selinux/hooks.c:1684 |
+| selinux_inode_permission          | {subject, dynamic, external} -> {subject, dynamic, monitor} | cred->security->sid | /security/selinux/hooks.c:2865 |
+| selinux_socket_getpeername        | {subject, dynamic, external} -> {subject, dynamic, monitor} | cred->security->sid | /security/selinux/hooks.c:3976 |
+| selinux_file_receive              | {subject, dynamic, external} -> {subject, dynamic, monitor} | cred->security->sid | /security/selinux/hooks.c:1684 /security/selinux/hooks.c:1617 | 
+| selinux_inode_rename              | {subject, dynamic, external} -> {subject, dynamic, monitor} | cred->security->sid | /security/selinux/hooks.c:1821 /security/selinux/hooks.c:1825 /security/selinux/hooks.c:1830 /security/selinux/hooks.c:1840 /security/selinux/hooks.c:1846 |
+| selinux_shm_shmat                 | {subject, dynamic, external} -> {subject, dynamic, monitor} | cred->security->sid | /security/selinux/hooks.c:5136 |
+| selinux_task_getpgid              | {subject, dynamic, external} -> {subject, dynamic, monitor} | cred->security->sid | /security/selinux/hooks.c:1544 |
+| selinux_kernel_act_as             | {subject, dynamic, external} -> {subject, dynamic, monitor} | cred->security->sid | /security/selinux/hooks.c:3524 |
+| selinux_inode_symlink             | {subject, dynamic, external} -> {subject, dynamic, monitor} | cred->security->sid | /security/selinux/hooks.c:1722 /security/selinux/hooks.c:1735 |
+| selinux_mmap_file                 | {subject, dynamic, external} -> {subject, dynamic, monitor} | cred->security->sid | /security/selinux/hooks.c:1508 /security/selinux/hooks.c:1684 /security/selinux/hooks.c:1617 |
+| selinux_task_getsid               | {subject, dynamic, external} -> {subject, dynamic, monitor} | cred->security->sid | /security/selinux/hooks.c:1544 |
+| selinux_sem_alloc_security        | {subject, dynamic, external} -> {subject, dynamic, monitor} | cred->security->sid | /security/selinux/hooks.c:5399 |
+| selinux_set_mnt_opts              | {subject, dynamic, external} -> {subject, dynamic, monitor} | cred->security->sid | /security/selinux/hooks.c:390 /security/selinux/hooks.c:395 |
+| selinux_shm_associate             | {subject, dynamic, external} -> {subject, dynamic, monitor} | cred->security->sid | /security/selinux/hooks.c:5332 |
+| selinux_file_lock                 | {subject, dynamic, external} -> {subject, dynamic, monitor} | cred->security->sid | /security/selinux/hooks.c:1684 /security/selinux/hooks.c:1617 |
+| selinux_getprocattr               | {subject, dynamic, external} -> {subject, dynamic, monitor} | cred->security->sid | /security/selinux/hooks.c:1544 |
+| selinux_file_fcntl                | {subject, dynamic, external} -> {subject, dynamic, monitor} | cred->security->sid | /security/selinux/hooks.c:1684 /security/selinux/hooks.c:1617 |
+| selinux_msg_queue_associate       | {subject, dynamic, external} -> {subject, dynamic, monitor} | cred->security->sid | /security/selinux/hooks.c:5191 |
+| selinux_kernel_module_request     | {subject, dynamic, external} -> {subject, dynamic, monitor} | cred->security->sid | /security/selinux/hooks.c:3568 |
+| selinux_inode_rmdir               | {subject, dynamic, external} -> {subject, dynamic, monitor} | cred->security->sid | /security/selinux/hooks.c:1777 /security/selinux/hooks.c:1797 |
+| selinux_socket_create             | {subject, dynamic, external} -> {subject, dynamic, monitor} | cred->security->sid | /security/selinux/hooks.c:3995 |
+| selinux_umount                    | {subject, dynamic, external} -> {subject, dynamic, monitor} | cred->security->sid | /security/selinux/hooks.c:1886 |
+| selinux_socket_getsockname        | {subject, dynamic, external} -> {subject, dynamic, monitor} | cred->security->sid | /security/selinux/hooks.c:3976 |
+| selinux_task_kill                 | {subject, dynamic, external} -> {subject, dynamic, monitor} | cred->security->sid | /security/selinux/hooks.c:3666 /security/selinux/hooks.c:1544 |
+| selinux_inode_link                | {subject, dynamic, external} -> {subject, dynamic, monitor} | cred->security->sid | /security/selinux/hooks.c:1777 /security/selinux/hooks.c:1797 |
+| selinux_task_setscheduler         | {subject, dynamic, external} -> {subject, dynamic, monitor} | cred->security->sid | /security/selinux/hooks.c:1544 |
+| selinux_shm_shmctl                | {subject, dynamic, external} -> {subject, dynamic, monitor} | cred->security->sid | /security/selinux/hooks.c:1594 /security/selinux/hooks.c:5136 |
+| selinux_inode_listxattr           | {subject, dynamic, external} -> {subject, dynamic, monitor} | cred->security->sid | /security/selinux/hooks.c:1508 |
+| selinux_socket_bind               | {subject, dynamic, external} -> {subject, dynamic, monitor} | cred->security->sid | /security/selinux/hooks.c:3976 /security/selinux/hooks.c:4082 /security/selinux/hooks.c:4122 |
+| selinux_task_setpgid              | {subject, dynamic, external} -> {subject, dynamic, monitor} | cred->security->sid | /security/selinux/hooks.c:1544 |
+| selinux_inode_removexattr         | {subject, dynamic, external} -> {subject, dynamic, monitor} | cred->security->sid | /security/selinux/hooks.c:1508 |
+| selinux_mount                     | {subject, dynamic, external} -> {subject, dynamic, monitor} | cred->security->sid | /security/selinux/hooks.c:1617 |
+| selinux_task_setrlimit            | {subject, dynamic, external} -> {subject, dynamic, monitor} | cred->security->sid | /security/selinux/hooks.c:1544 |
+| selinux_socket_recvmsg            | {subject, dynamic, external} -> {subject, dynamic, monitor} | cred->security->sid | /security/selinux/hooks.c:3976 |
+| selinux_inode_mknod               | {subject, dynamic, external} -> {subject, dynamic, monitor} | cred->security->sid | /security/selinux/hooks.c:1722 /security/selinux/hooks.c:1735 |
+| selinux_task_create               | {subject, dynamic, external} -> {subject, dynamic, monitor} | cred->security->sid | /security/selinux/hooks.c:1544 |
+| selinux_sem_semop                 | {subject, dynamic, external} -> {subject, dynamic, monitor} | cred->security->sid | /security/selinux/hooks.c:5136 |
+| selinux_sb_kern_mount             | {subject, dynamic, external} -> {subject, dynamic, monitor} | cred->security->sid | /security/selinux/hooks.c:1866 |
+| selinux_inode_getattr             | {subject, dynamic, external} -> {subject, dynamic, monitor} | cred->security->sid | /security/selinux/hooks.c:1617 |
+| selinux_task_movememory           | {subject, dynamic, external} -> {subject, dynamic, monitor} | cred->security->sid | /security/selinux/hooks.c:1544 |
+| selinux_socket_connect            | {subject, dynamic, external} -> {subject, dynamic, monitor} | cred->security->sid | /security/selinux/hooks.c:3976 /security/selinux/hooks.c:4176 |
+| selinux_syslog                    | {subject, dynamic, external} -> {subject, dynamic, monitor} | cred->security->sid | /security/selinux/hooks.c:1594 |
+| selinux_inode_getsecctx           | {subject, dynamic, external} -> {subject, dynamic, monitor} | cred->security->sid | /security/selinux/hooks.c:1579 |
+| selinux_sem_semctl                | {subject, dynamic, external} -> {subject, dynamic, monitor} | cred->security->sid | /security/selinux/hooks.c:1594 |
+| selinux_socket_setsockopt         | {subject, dynamic, external} -> {subject, dynamic, monitor} | cred->security->sid | /security/selinux/hooks.c:3976 |
+| selinux_capget                    | {subject, dynamic, external} -> {subject, dynamic, monitor} | cred->security->sid | /security/selinux/hooks.c:1544 |
+| selinux_file_permission           | {subject, dynamic, external} -> {subject, dynamic, monitor} | cred->security->sid | /security/selinux/hooks.c:1684 /security/selinux/hooks.c:1617 |
+| selinux_quota_on                  | {subject, dynamic, external} -> {subject, dynamic, monitor} | cred->security->sid | /security/selinux/hooks.c:1508 |
+| selinux_file_mprotect             | {subject, dynamic, external} -> {subject, dynamic, monitor} | cred->security->sid | /security/selinux/hooks.c:1684 /security/selinux/hooks.c:1617 |
+| selinux_sem_associate             | {subject, dynamic, external} -> {subject, dynamic, monitor} | cred->security->sid | /security/selinux/hooks.c:5424 |
+| selinux_ipc_permission            | {subject, dynamic, external} -> {subject, dynamic, monitor} | cred->security->sid | /security/selinux/hooks.c:5136 |
+| selinux_inode_readlink            | {subject, dynamic, external} -> {subject, dynamic, monitor} | cred->security->sid | /security/selinux/hooks.c:1508 |
+| selinux_socket_shutdown           | {subject, dynamic, external} -> {subject, dynamic, monitor} | cred->security->sid | /security/selinux/hooks.c:3976 |
+| selinux_msg_queue_alloc_security  | {subject, dynamic, external} -> {subject, dynamic, monitor} | cred->security->sid | /security/selinux/hooks.c:5166 |
+| selinux_tun_dev_attach_queue      | {subject, dynamic, external} -> {subject, dynamic, monitor} | cred->security->sid | /security/selinux/hooks.c:4669 |
+| selinux_msg_queue_msgctl          | {subject, dynamic, external} -> {subject, dynamic, monitor} | cred->security->sid | /security/selinux/hooks.c:1594 /security/selinux/hooks.c:5136 |
+| selinux_secmark_relabel_packet    | {subject, dynamic, external} -> {subject, dynamic, monitor} | cred->security->sid | /security/selinux/hooks.c:4613 |
+| selinux_shm_alloc_security        | {subject, dynamic, external} -> {subject, dynamic, monitor} | cred->security->sid | /security/selinux/hooks.c:5307 |
+| selinux_sb_statfs                 | {subject, dynamic, external} -> {subject, dynamic, monitor} | cred->security->sid | /security/selinux/hooks.c:1866 |
+| selinux_inode_setxattr            | {subject, dynamic, external} -> {subject, dynamic, monitor} | cred->security->sid | /security/selinux/hooks.c:2993 /security/selinux/hooks.c:3003 |
+| selinux_inode_unlink              | {subject, dynamic, external} -> {subject, dynamic, monitor} | cred->security->sid | /security/selinux/hooks.c:1777 /security/selinux/hooks.c:1797 |
+| selinux_tun_dev_open              | {subject, dynamic, external} -> {subject, dynamic, monitor} | cred->security->sid | /security/selinux/hooks.c:4697 /security/selinux/hooks.c:4701 |
+| selinux_kernel_create_files_as    | {subject, dynamic, external} -> {subject, dynamic, monitor} | cred->security->sid | /security/selinux/hooks.c:3548 |
+| selinux_inode_getxattr            | {subject, dynamic, external} -> {subject, dynamic, monitor} | cred->security->sid | /security/selinux/hooks.c:1508 |
+| selinux_socket_getsockopt         | {subject, dynamic, external} -> {subject, dynamic, monitor} | cred->security->sid | /security/selinux/hooks.c:3976 |
+| selinux_ptrace_access_check       | {subject, dynamic, external} -> {subject, dynamic, monitor} | cred->security->sid | /security/selinux/hooks.c:1544 |
+| selinux_socket_listen             | {subject, dynamic, external} -> {subject, dynamic, monitor} | cred->security->sid | /security/selinux/hooks.c:3976 |
+| selinux_task_getscheduler         | {subject, dynamic, external} -> {subject, dynamic, monitor} | cred->security->sid | /security/selinux/hooks.c:3647 |
+| selinux_quotactl                  | {subject, dynamic, external} -> {subject, dynamic, monitor} | cred->security->sid | /security/selinux/hooks.c:1866 |
+| selinux_socket_sendmsg            | {subject, dynamic, external} -> {subject, dynamic, monitor} | cred->security->sid | /security/selinux/hooks.c:3976 |
+| selinux_socket_accept             | {subject, dynamic, external} -> {subject, dynamic, monitor} | cred->security->sid | /security/selinux/hooks.c:3976 |
+| selinux_inode_setattr             | {subject, dynamic, external} -> {subject, dynamic, monitor} | cred->security->sid | /security/selinux/hooks.c:1508 |
+| selinux_inode_getsecurity         | {subject, dynamic, external} -> {subject, dynamic, monitor} | cred->security->sid | /security/selinux/hooks.c:1579 |
+| selinux_setprocattr               | {subject, dynamic, external} -> {subject, dynamic, monitor} | cred->security->sid | /security/selinux/hooks.c:5661 /security/selinux/hooks.c:5676 |
+| selinux_task_getioprio            | {subject, dynamic, external} -> {subject, dynamic, monitor} | cred->security->sid | /security/selinux/hooks.c:1544 |
+| selinux_task_setioprio            | {subject, dynamic, external} -> {subject, dynamic, monitor} | cred->security->sid | /security/selinux/hooks.c:1544 |
+| selinux_inode_follow_link         | {subject, dynamic, external} -> {subject, dynamic, monitor} | cred->security->sid | /security/selinux/hooks.c:1508 |
+| selinux_inode_mkdir               | {subject, dynamic, external} -> {subject, dynamic, monitor} | cred->security->sid | /security/selinux/hooks.c:1722 /security/selinux/hooks.c:1735 |
+| selinux_inode_create              | {subject, dynamic, external} -> {subject, dynamic, monitor} | cred->security->sid | /security/selinux/hooks.c:1722 /security/selinux/hooks.c:1735 |
+| selinux_vm_enough_memory          | {subject, dynamic, external} -> {subject, dynamic, monitor} | cred->security->sid | /security/selinux/hooks.c:1722 /security/selinux/hooks.c:1735 |
+| selinux_msg_queue_msgsnd          | {subject, dynamic, external} -> {subject, dynamic, monitor} | cred->security->sid | /security/selinux/hooks.c:1579 |
+
+|Hook Function                      | Gap Flow                                                    | Source               | Sink Line #'s                                                 |
+|-----------------------------------|-------------------------------------------------------------|----------------------|---------------------------------------------------------------| 
+| selinux_file_open                 |  {subject, dynamic, input} -> {subject, dynamic, monitor}   | cred->security->sid  | /security/selinux/hooks.c:1617 |
+| selinux_file_send_sigiotask       |  {subject, dynamic, input} -> {subject, dynamic, monitor}   | cred->security->sid  | /security/selinux/hooks.c:3408 |
+| selinux_key_permission            |  {subject, dynamic, input} -> {subject, dynamic, monitor}   | cred->security->sid  | /security/selinux/hooks.c:5791 |
+| selinux_task_kill                 |  {subject, dynamic, input} -> {subject, dynamic, monitor}   | cred->security->sid  | /security/selinux/hooks.c:3666 /security/selinux/hooks.c:1544 |
+| selinux_socket_sock_rcv_skb       |  {subject, dynamic, input} -> {subject, dynamic, monitor}   | cred->security->sid  | /security/selinux/hooks.c:4413 /security/selinux/hooks.c:4422 |
+| selinux_xfrm_policy_lookup        |  {subject, dynamic, input} -> {subject, dynamic, monitor}   | cred->security->sid  | /security/selinux/xfrm.c:169 |
+| selinux_syslog                    |  {subject, dynamic, input} -> {subject, dynamic, monitor}   | cred->security->sid  | /security/selinux/hooks.c:1594 |
+| selinux_task_wait                 |  {subject, dynamic, input} -> {subject, dynamic, monitor}   | cred->security->sid  | /security/selinux/hooks.c:1594 |
+| selinux_xfrm_state_pol_flow_match |  {subject, dynamic, input} -> {subject, dynamic, monitor}   | cred->security->sid  | /security/selinux/hooks.c:1528 |
+| selinux_msg_queue_msgrcv          |  {subject, dynamic, input} -> {subject, dynamic, monitor}   | cred->security->sid  | /security/selinux/hooks.c:5282 /security/selinux/hooks.c:5285 |
+| selinux_capable                   |  {subject, dynamic, input} -> {subject, dynamic, monitor}   | cred->security->sid  | /security/selinux/hooks.c:1579 |
+| selinux_inode_getxattr            |  {subject, dynamic, input} -> {subject, dynamic, monitor}   | cred->security->sid  | /security/selinux/hooks.c:1508 |
+| selinux_socket_unix_may_send      |  {subject, dynamic, input} -> {subject, dynamic, monitor}   | cred->security->sid  | /security/selinux/hooks.c:4302 |
+| selinux_ptrace_traceme            |  {subject, dynamic, input} -> {subject, dynamic, monitor}   | cred->security->sid  | /security/selinux/hooks.c:1528 |
+| selinux_socket_unix_stream_connect|  {subject, dynamic, input} -> {subject, dynamic, monitor}   | cred->security->sid  | /security/selinux/hooks.c:4271 |
+| selinux_capset                    |  {subject, dynamic, input} -> {subject, dynamic, monitor}   | cred->security->sid  | /security/selinux/hooks.c:1508 |
 
 
 ### Object Lookup
 
-|Hook Function                      |      Gap Flow        |
-|-----------------------------------|----------------------| 
-| selinux_task_create               |  external->monitor   |
-| selinux_task_wait                 |  external->monitor   |
-| selinux_ptrace_traceme            |  external->monitor   |
+SELinux authorizes operations for a variety of data types. Recording the security id of objects and validating that 
+the correct id is being passed to the object argument at corresponding sink calls can be achieved similarly as subjects.
+However, one challenge is identifying unique keys to use for each object. While a number of data types contain their own
+id value, in some cases these values are not unique. We can see an example of this with inodes, as an inode id can be 
+re-used. For file system objects related to inodes we leverage the pair (device id, inode id) as a unique key.
 
-|Hook Function                      |     Gap Flow      |
-|-----------------------------------|-------------------|
-| selinux_netlink_send              |  input->monitor   |
-| selinux_xfrm_policy_delete        |  input->monitor   |
-| selinux_file_ioctl                |  input->monitor   |
-| selinux_inode_permission          |  input->monitor   |
-| selinux_socket_getpeername        |  input->monitor   |
-| selinux_file_receive              |  input->monitor   |
-| selinux_inode_rename              |  input->monitor   |
-| selinux_shm_shmat                 |  input->monitor   |
-| selinux_task_getpgid              |  input->monitor   |
-| selinux_task_setnice              |  input->monitor   |
-| selinux_file_open                 |  input->monitor   |
-| selinux_kernel_act_ac             |  input->monitor   |
-| selinux_inode_symlink             |  input->monitor   |
-| selinux_mmap_file                 |  input->monitor   |
-| selinux_task_getsid               |  input->monitor   |
-| selinux_sem_alloc_security        |  input->monitor   |
-| selinux_set_mnt_opts              |  input->monitor   |
-| selinux_file_lock                 |  input->monitor   |
-| selinux_getprocattr               |  input->monitor   |
-| selinux_file_fcntl                |  input->monitor   |
-| selinux_msg_queue_associate       |  input->monitor   |
-| selinux_inode_rmdir               |  input->monitor   |
-| selinux_file_send_sigiotask       |  input->monitor   |
-| selinux_umount                    |  input->monitor   |
-| selinux_key_permission            |  input->monitor   |
-| selinux_socket_getsockname        |  input->monitor   |
-| selinux_task_setioprio            |  input->monitor   |
-| selinux_task_kill                 |  input->monitor   |
-| selinux_socket_sock_rcv_skb       |  input->monitor   |
-| selinux_inode_link                |  input->monitor   |
-| selinux_xfrm_state_delete         |  input->monitor   |
-| selinux_task_setscheduler         |  input->monitor   |
-| selinux_shm_shmctl                |  input->monitor   |
-| selinux_inode_listxattr           |  input->monitor   |
-| selinux_socket_bind               |  input->monitor   |
-| selinux_task_setpgid              |  input->monitor   |
-| selinux_inode_removexattr         |  input->monitor   |
-| selinux_mount                     |  input->monitor   |
-| selinux_task_setrlimit            |  input->monitor   |
-| selinux_socket_recvmsg            |  input->monitor   |
-| selinux_inode_mknod               |  input->monitor   |
-| selinux_sem_semop                 |  input->monitor   |
-| selinux_sb_kern_mount             |  input->monitor   |
-| selinux_xfrm_policy_lookup        |  input->monitor   |
-| selinux_inode_getattr             |  input->monitor   |
-| selinux_task_movememory           |  input->monitor   |
-| selinux_xfrm_state_alloc          |  input->monitor   |
-| selinux_socket_connect            |  input->monitor   |
-| selinux_sem_semctl                |  input->monitor   |
-| selinux_socket_setsockopt         |  input->monitor   |
-| selinux_capget                    |  input->monitor   |
-| selinux_file_permission           |  input->monitor   |
-| selinux_xfrm_state_pol_flow_match |  input->monitor   |
-| selinux_msg_queue_msgrcv          |  input->monitor   |
-| selinux_quota_on                  |  input->monitor   |
-| selinux_file_mprotect             |  input->monitor   |
-| selinux_sem_associate             |  input->monitor   |
-| selinux_ipc_permission            |  input->monitor   |
-| selinux_inode_readlink            |  input->monitor   |
-| selinux_socket_shutdown           |  input->monitor   |
-| selinux_msg_queue_alloc_security  |  input->monitor   |
-| selinux_tun_dev_attach_queue      |  input->monitor   |
-| selinux_msg_queue_msgctl          |  input->monitor   |
-| selinux_secmark_relabel_packet    |  input->monitor   |
-| selinux_xfrm_policy_alloc         |  input->monitor   |
-| selinux_shm_alloc_security        |  input->monitor   |
-| selinux_sb_statfs                 |  input->monitor   |
-| selinux_inode_setxattr            |  input->monitor   |
-| selinux_inode_unlink              |  input->monitor   |
-| selinux_tun_dev_open              |  input->monitor   |
-| selinux_kernel_create_files_as    |  input->monitor   |
-| selinux_inode_getaxattr           |  input->monitor   |
-| selinux_socket_unix_may_send      |  input->monitor   |
-| selinux_socket_getsockopt         |  input->monitor   |
-| selinux_ptrace_access_check       |  input->monitor   |
-| selinux_socket_listen             |  input->monitor   |
-| selinux_unix_stream_connect       |  input->monitor   |
-| selinux_task_getscheduler         |  input->monitor   |
-| selinux_quotactl                  |  input->monitor   |
-| selinux_socket_sendmsg            |  input->monitor   |
-| selinux_socket_accept             |  input->monitor   |
-| selinux_capset                    |  input->monitor   |
-| selinux_inode_setattr             |  input->monitor   |
-| selinux_setprocattr               |  input->monitor   |
-| selinux_task_getioprio            |  input->monitor   |
-| selinux_inode_follow_link         |  input->monitor   |
-| selinux_inode_mkdir               |  input->monitor   |
-| selinux_inode_create              |  input->monitor   |
-| selinux_msg_queue_msgsnd          |  input->monitor   |
-| selinux_socket_connect            |  input->monitor   |
-| selinux_socket_bind               |  input->monitor   |
+Below we provide code examples to endorse each data type our analysis observed in SELinux.
+
+1. Inode
+2. Dentry
+3. Files
+
+4. Superblock
+
+~~~
+static int selinux_quotactl(int cmds, int type, int id, struct super_block *sb)
+{
+
+	// Record object id, keyed with the device id for the superblock
+	__endorser__record_object_id(sb->sdev, sb->s_security->sid);
+	
+	const struct cred *cred = current_cred();
+	int rc = 0;
+
+	if (!sb)
+		return 0;
+
+	switch (cmds) {
+	case Q_SYNC:
+	case Q_QUOTAON:
+	case Q_QUOTAOFF:
+	case Q_SETINFO:
+	case Q_SETQUOTA:
+		rc = superblock_has_perm(cred, sb, FILESYSTEM__QUOTAMOD, NULL);
+		break;
+	case Q_GETFMT:
+	case Q_GETINFO:
+	case Q_GETQUOTA:
+		rc = superblock_has_perm(cred, sb, FILESYSTEM__QUOTAGET, NULL);
+		break;
+	default:
+		rc = 0;  /* let the kernel handle invalid cmds */
+		break;
+	}
+	return rc;
+}
+
+/* Check whether a task can perform a filesystem operation. */
+static int superblock_has_perm(const struct cred *cred,
+			       struct super_block *sb,
+			       u32 perms,
+			       struct common_audit_data *ad)
+{
+	struct superblock_security_struct *sbsec;
+	u32 sid = cred_sid(cred);
+
+	sbsec = sb->s_security;
+	
+	// Endorser validation will return 1 on successful check, 0 if the values do not match
+	int __endorser__value = __endorser__validate_object_id(sb->sdev, sb->s_security->sid);
+	if (__endorser__value <= 0)
+	{
+	     // Fail gracefully if enforcing, otherwise do nothing
+	}
+	return avc_has_perm(sid, sbsec->sid, SECCLASS_FILESYSTEM, perms, ad);
+}
+~~~
+
+5. IPC
+
+~~~
+static int selinux_ipc_permission(struct kern_ipc_perm *ipcp, short flag)
+{
+	// Record object id, keyed with the ipc id
+	__endorser__record_object_id(ipcp->id, ipcp->security->sid);
+	
+	u32 av = 0;
+
+	av = 0;
+	if (flag & S_IRUGO)
+		av |= IPC__UNIX_READ;
+	if (flag & S_IWUGO)
+		av |= IPC__UNIX_WRITE;
+
+	if (av == 0)
+		return 0;
+
+	return ipc_has_perm(ipcp, av);
+}
+
+static int ipc_has_perm(struct kern_ipc_perm *ipc_perms,
+			u32 perms)
+{
+	struct ipc_security_struct *isec;
+	struct common_audit_data ad;
+	u32 sid = current_sid();
+
+	isec = ipc_perms->security;
+
+	ad.type = LSM_AUDIT_DATA_IPC;
+	ad.u.ipc_id = ipc_perms->key;
+
+	// Endorser validation will return 1 on successful check, 0 if the values do not match
+	int __endorser__value = __endorser__validate_object_id(ipc_perms->id, ipc_perms->security->sid);
+	if (__endorser__value <= 0)
+	{
+	     // Fail gracefully if enforcing, otherwise do nothing
+	}
+	return avc_has_perm(sid, isec->sid, isec->sclass, perms, &ad);
+}
+~~~
+6. Keys
+
+~~~
+static int selinux_key_permission(key_ref_t key_ref,
+				  const struct cred *cred,
+				  unsigned perm)
+{
+	struct key *key;
+	struct key_security_struct *ksec;
+	u32 sid;
+
+	/* if no specific permissions are requested, we skip the
+	   permission check. No serious, additional covert channels
+	   appear to be created. */
+	if (perm == 0)
+		return 0;
+
+	sid = cred_sid(cred);
+
+	key = key_ref_to_ptr(key_ref);
+	
+	// Record object id, keyed with the key serian number
+	__endorser__record_object_id(key->serial, key->security->sid);
+	
+	ksec = key->security;
+
+	// Endorser validation will return 1 on successful check, 0 if the values do not match
+	int __endorser__value = __endorser__validate_object_id(key->serial, key->security->sid);
+	if (__endorser__value <= 0)
+	{
+	     // Fail gracefully if enforcing, otherwise do nothing
+	}
+	return avc_has_perm(sid, ksec->sid, SECCLASS_KEY, perm, NULL);
+}
+~~~
+
+7. Shared Memory
+
+~~~
+static int selinux_shm_alloc_security(struct shmid_kernel *shp)
+{
+
+	// Record object id, keyed with the shared memory id
+	__endorser__record_object_id(shp->shm_perm->id, shp->shm_perm->security->id);
+	
+	struct ipc_security_struct *isec;
+	struct common_audit_data ad;
+	u32 sid = current_sid();
+	int rc;
+
+	rc = ipc_alloc_security(current, &shp->shm_perm, SECCLASS_SHM);
+	if (rc)
+		return rc;
+
+	isec = shp->shm_perm.security;
+
+	ad.type = LSM_AUDIT_DATA_IPC;
+	ad.u.ipc_id = shp->shm_perm.key;
+
+	// Endorser validation will return 1 on successful check, 0 if the values do not match
+	int __endorser__value = __endorser__validate_object_id(shp->shm_perm->id, shp->shm_perm->security->id);
+	if (__endorser__value <= 0)
+	{
+	     // Fail gracefully if enforcing, otherwise do nothing
+	}
+	rc = avc_has_perm(sid, isec->sid, SECCLASS_SHM,
+			  SHM__CREATE, &ad);
+	if (rc) {
+		ipc_free_security(&shp->shm_perm);
+		return rc;
+	}
+	return 0;
+}
+~~~
+
+8. Semaphore
+
+~~~
+static int selinux_sem_semctl(struct sem_array *sma, int cmd)
+{
+	// Record object id, keyed with the semaphore id
+	__endorser__record_object_id(sma->sem_perm->id, sma->sem_perm->security->id);
+
+	int err;
+	u32 perms;
+
+	switch (cmd) {
+	case IPC_INFO:
+	case SEM_INFO:
+		/* No specific object, just general system-wide information. */
+		return task_has_system(current, SYSTEM__IPC_INFO);
+	case GETPID:
+	case GETNCNT:
+	case GETZCNT:
+		perms = SEM__GETATTR;
+		break;
+	case GETVAL:
+	case GETALL:
+		perms = SEM__READ;
+		break;
+	case SETVAL:
+	case SETALL:
+		perms = SEM__WRITE;
+		break;
+	case IPC_RMID:
+		perms = SEM__DESTROY;
+		break;
+	case IPC_SET:
+		perms = SEM__SETATTR;
+		break;
+	case IPC_STAT:
+	case SEM_STAT:
+		perms = SEM__GETATTR | SEM__ASSOCIATE;
+		break;
+	default:
+		return 0;
+	}
+
+	err = ipc_has_perm(&sma->sem_perm, perms);
+	return err;
+}
+
+
+~~~
+
+|Hook Function                      | Gap Flow                                                    | Source               | Sink Line #'s                                                 |
+|-----------------------------------|-------------------------------------------------------------|----------------------|---------------------------------------------------------------| 
+| selinux_task_create               |  {object, dynamic, external} -> {object, dynamic, monitor}  |
+| selinux_task_wait                 |  {object, dynamic, external} -> {object, dynamic, monitor}  |
+| selinux_ptrace_traceme            |  {object, dynamic, external} -> {object, dynamic, monitor}  |
+
+|Hook Function                      | Gap Flow                                                | Source               | Sink Line #'s                                                 |
+|-----------------------------------|---------------------------------------------------------|----------------------|---------------------------------------------------------------| 
+| selinux_netlink_send              | {object, dynamic, input} -> {object, dynamic, monitor}  |
+| selinux_xfrm_policy_delete        | {object, dynamic, input} -> {object, dynamic, monitor}  |
+| selinux_file_ioctl                | {object, dynamic, input} -> {object, dynamic, monitor}  |
+| selinux_inode_permission          | {object, dynamic, input} -> {object, dynamic, monitor}  |
+| selinux_socket_getpeername        | {object, dynamic, input} -> {object, dynamic, monitor}  |
+| selinux_file_receive              | {object, dynamic, input} -> {object, dynamic, monitor}  |
+| selinux_inode_rename              | {object, dynamic, input} -> {object, dynamic, monitor}  |
+| selinux_shm_shmat                 | {object, dynamic, input} -> {object, dynamic, monitor}  |
+| selinux_task_getpgid              | {object, dynamic, input} -> {object, dynamic, monitor}  |
+| selinux_task_setnice              | {object, dynamic, input} -> {object, dynamic, monitor}  |
+| selinux_file_open                 | {object, dynamic, input} -> {object, dynamic, monitor}  |
+| selinux_kernel_act_ac             | {object, dynamic, input} -> {object, dynamic, monitor}  |
+| selinux_inode_symlink             | {object, dynamic, input} -> {object, dynamic, monitor}  |
+| selinux_mmap_file                 | {object, dynamic, input} -> {object, dynamic, monitor}  |
+| selinux_task_getsid               | {object, dynamic, input} -> {object, dynamic, monitor}  |
+| selinux_sem_alloc_security        | {object, dynamic, input} -> {object, dynamic, monitor}  |
+| selinux_set_mnt_opts              | {object, dynamic, input} -> {object, dynamic, monitor}  |
+| selinux_file_lock                 | {object, dynamic, input} -> {object, dynamic, monitor}  |
+| selinux_getprocattr               | {object, dynamic, input} -> {object, dynamic, monitor}  |
+| selinux_file_fcntl                | {object, dynamic, input} -> {object, dynamic, monitor}  |
+| selinux_msg_queue_associate       | {object, dynamic, input} -> {object, dynamic, monitor}  |
+| selinux_inode_rmdir               | {object, dynamic, input} -> {object, dynamic, monitor}  |
+| selinux_file_send_sigiotask       | {object, dynamic, input} -> {object, dynamic, monitor}  |
+| selinux_umount                    | {object, dynamic, input} -> {object, dynamic, monitor}  |
+| selinux_key_permission            | {object, dynamic, input} -> {object, dynamic, monitor}  |
+| selinux_socket_getsockname        | {object, dynamic, input} -> {object, dynamic, monitor}  |
+| selinux_task_setioprio            | {object, dynamic, input} -> {object, dynamic, monitor}  |
+| selinux_task_kill                 | {object, dynamic, input} -> {object, dynamic, monitor}  |
+| selinux_socket_sock_rcv_skb       | {object, dynamic, input} -> {object, dynamic, monitor}  |
+| selinux_inode_link                | {object, dynamic, input} -> {object, dynamic, monitor}  |
+| selinux_xfrm_state_delete         | {object, dynamic, input} -> {object, dynamic, monitor}  |
+| selinux_task_setscheduler         | {object, dynamic, input} -> {object, dynamic, monitor}  |
+| selinux_shm_shmctl                | {object, dynamic, input} -> {object, dynamic, monitor}  |
+| selinux_inode_listxattr           | {object, dynamic, input} -> {object, dynamic, monitor}  |
+| selinux_socket_bind               | {object, dynamic, input} -> {object, dynamic, monitor}  |
+| selinux_task_setpgid              | {object, dynamic, input} -> {object, dynamic, monitor}  |
+| selinux_inode_removexattr         | {object, dynamic, input} -> {object, dynamic, monitor}  |
+| selinux_mount                     | {object, dynamic, input} -> {object, dynamic, monitor}  |
+| selinux_task_setrlimit            | {object, dynamic, input} -> {object, dynamic, monitor}  |
+| selinux_socket_recvmsg            | {object, dynamic, input} -> {object, dynamic, monitor}  |
+| selinux_inode_mknod               | {object, dynamic, input} -> {object, dynamic, monitor}  |
+| selinux_sem_semop                 | {object, dynamic, input} -> {object, dynamic, monitor}  |
+| selinux_sb_kern_mount             | {object, dynamic, input} -> {object, dynamic, monitor}  |
+| selinux_xfrm_policy_lookup        | {object, dynamic, input} -> {object, dynamic, monitor}  |
+| selinux_inode_getattr             | {object, dynamic, input} -> {object, dynamic, monitor}  |
+| selinux_task_movememory           | {object, dynamic, input} -> {object, dynamic, monitor}  |
+| selinux_xfrm_state_alloc          | {object, dynamic, input} -> {object, dynamic, monitor}  |
+| selinux_socket_connect            | {object, dynamic, input} -> {object, dynamic, monitor}  |
+| selinux_sem_semctl                | {object, dynamic, input} -> {object, dynamic, monitor}  |
+| selinux_socket_setsockopt         | {object, dynamic, input} -> {object, dynamic, monitor}  |
+| selinux_capget                    | {object, dynamic, input} -> {object, dynamic, monitor}  |
+| selinux_file_permission           | {object, dynamic, input} -> {object, dynamic, monitor}  |
+| selinux_xfrm_state_pol_flow_match | {object, dynamic, input} -> {object, dynamic, monitor}  |
+| selinux_msg_queue_msgrcv          | {object, dynamic, input} -> {object, dynamic, monitor}  |
+| selinux_quota_on                  | {object, dynamic, input} -> {object, dynamic, monitor}  |
+| selinux_file_mprotect             | {object, dynamic, input} -> {object, dynamic, monitor}  |
+| selinux_sem_associate             | {object, dynamic, input} -> {object, dynamic, monitor}  |
+| selinux_ipc_permission            | {object, dynamic, input} -> {object, dynamic, monitor}  |
+| selinux_inode_readlink            | {object, dynamic, input} -> {object, dynamic, monitor}  |
+| selinux_socket_shutdown           | {object, dynamic, input} -> {object, dynamic, monitor}  |
+| selinux_msg_queue_alloc_security  | {object, dynamic, input} -> {object, dynamic, monitor}  |
+| selinux_tun_dev_attach_queue      | {object, dynamic, input} -> {object, dynamic, monitor}  |
+| selinux_msg_queue_msgctl          | {object, dynamic, input} -> {object, dynamic, monitor}  |
+| selinux_secmark_relabel_packet    | {object, dynamic, input} -> {object, dynamic, monitor}  |
+| selinux_xfrm_policy_alloc         | {object, dynamic, input} -> {object, dynamic, monitor}  |
+| selinux_shm_alloc_security        | {object, dynamic, input} -> {object, dynamic, monitor}  |
+| selinux_sb_statfs                 | {object, dynamic, input} -> {object, dynamic, monitor}  |
+| selinux_inode_setxattr            | {object, dynamic, input} -> {object, dynamic, monitor}  |
+| selinux_inode_unlink              | {object, dynamic, input} -> {object, dynamic, monitor}  |
+| selinux_tun_dev_open              | {object, dynamic, input} -> {object, dynamic, monitor}  |
+| selinux_kernel_create_files_as    | {object, dynamic, input} -> {object, dynamic, monitor}  |
+| selinux_inode_getaxattr           | {object, dynamic, input} -> {object, dynamic, monitor}  |
+| selinux_socket_unix_may_send      | {object, dynamic, input} -> {object, dynamic, monitor}  |
+| selinux_socket_getsockopt         | {object, dynamic, input} -> {object, dynamic, monitor}  |
+| selinux_ptrace_access_check       | {object, dynamic, input} -> {object, dynamic, monitor}  |
+| selinux_socket_listen             | {object, dynamic, input} -> {object, dynamic, monitor}  |
+| selinux_unix_stream_connect       | {object, dynamic, input} -> {object, dynamic, monitor}  |
+| selinux_task_getscheduler         | {object, dynamic, input} -> {object, dynamic, monitor}  |
+| selinux_quotactl                  | {object, dynamic, input} -> {object, dynamic, monitor}  |
+| selinux_socket_sendmsg            | {object, dynamic, input} -> {object, dynamic, monitor}  |
+| selinux_socket_accept             | {object, dynamic, input} -> {object, dynamic, monitor}  |
+| selinux_capset                    | {object, dynamic, input} -> {object, dynamic, monitor}  |
+| selinux_inode_setattr             | {object, dynamic, input} -> {object, dynamic, monitor}  |
+| selinux_setprocattr               | {object, dynamic, input} -> {object, dynamic, monitor}  |
+| selinux_task_getioprio            | {object, dynamic, input} -> {object, dynamic, monitor}  |
+| selinux_inode_follow_link         | {object, dynamic, input} -> {object, dynamic, monitor}  |
+| selinux_inode_mkdir               | {object, dynamic, input} -> {object, dynamic, monitor}  |
+| selinux_inode_create              | {object, dynamic, input} -> {object, dynamic, monitor}  |
+| selinux_msg_queue_msgsnd          | {object, dynamic, input} -> {object, dynamic, monitor}  |
+| selinux_socket_connect            | {object, dynamic, input} -> {object, dynamic, monitor}  |
+| selinux_socket_bind               | {object, dynamic, input} -> {object, dynamic, monitor}  |
 
 
 ### Creation
-|Hook Function                      |  Source              |  Gap Flow |
-|-----------------------------------|----------------------|-----------|
+|Hook Function                      | Gap Flow                                                    | Source               | Sink Line #'s                                                 |
+|-----------------------------------|-------------------------------------------------------------|----------------------|---------------------------------------------------------------| 
 |1. selinux_tun_dev_create          | tsec->sid            | sbj->obj  |
 |2. selinux_tun_dev_open            | tsec->sid            | sbj->obj  |
 |3. selinux_sem_alloc_security      | tsec->sid            | sbj->obj  |
@@ -229,8 +554,8 @@ Case #8 is the same as 1-7, except the endorser is recording the sockcreate_sid 
 
 
 
-|Hook Function                      |  Source              |  Gap Flow |
-|-----------------------------------|----------------------|-----------|
+|Hook Function                      | Gap Flow                                                    | Source               | Sink Line #'s                                                 |
+|-----------------------------------|-------------------------------------------------------------|----------------------|---------------------------------------------------------------| 
 |9. selinux_inode_create            |  tsec->create_sid    | sbj->obj  |
 |10. selinux_inode_symlink          |  tsec->create_sid    | sbj->obj  |
 |11. selinux_inode_mkdir            |  tsec->create_sid    | sbj->obj  |
@@ -242,8 +567,8 @@ Cases #9-12 represent hooks that handle creating file system objects. All hook f
 Case #13 does not rely on the common function "may_create". The process of endorsement is the same as above except the source value being recorded is "cred->sid". A single endorser is necessary for this case.
 
 
-|Hook Function                      |  Source              |  Gap Flow |
-|-----------------------------------|----------------------|-----------|
+|Hook Function                      | Gap Flow                                                    | Source               | Sink Line #'s                                                 |
+|-----------------------------------|-------------------------------------------------------------|----------------------|---------------------------------------------------------------| 
 |13. selinux_vm_enough_memory       |     cred->sid        | sbj->obj  |  
 |14. selinux_file_mprotect          |     cred->sid        | sbj->obj  | 
 |15. selinux_mmap_addr              |     tsec->sid        | sbj->obj  | 
