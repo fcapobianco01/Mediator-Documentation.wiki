@@ -73,3 +73,7 @@ We did not discuss false negatives at all throughout the paper. I think we shoul
 > Reviewer 1: The security impact of the identified information flow violation is also unclear in general. For example, how likely will the kernel input to LSM be maliciously modified to bypass the authorization? I think it will be helpful if the paper can have a more systematic survey of the real world end-to-end attacks to tamper the LSM authorization. Furthermore, it will also be valuable to get some feedbacks from the kernel/LSM developers regarding the violations and proposed endorsements and vetting. Though the pathname related issue has been reported, it is a specific one and the majority of the found issues haven't been covered. Without a clear understanding of the security benefits that the endorsements might bring in, it could be difficult to deploy them in the production kernels especially when considering the non-negligible performance overhead as shown in Table 4.
 
 Finding some CVEs and explain their correlation with the found information flow violations. It would be nice if we can find existing CVEs that are explicitly caused by the flow violations, which would make a good argument on the whole research.
+
+Some potentially helpful CVE links:
+- [CVE-2020-14386](https://www.cvedetails.com/cve/CVE-2020-14386/)
+- [CVE-2021-34866](https://www.cvedetails.com/cve/CVE-2021-34866/)
