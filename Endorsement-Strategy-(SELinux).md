@@ -208,8 +208,107 @@ re-used. For file system objects related to inodes we leverage the pair (device 
 Below we provide code examples to endorse each data type our analysis observed in SELinux.
 
 1. Inode
+~~~
+static int inode_has_perm(const struct cred *cred,
+			  struct inode *inode,
+			  u32 perms,
+			  struct common_audit_data *adp)
+{
+	struct inode_security_struct *isec;
+	u32 sid;
+
+	validate_creds(cred);
+
+	if (unlikely(IS_PRIVATE(inode)))
+		return 0;
+
+	sid = cred_sid(cred);
+	isec = inode->i_security;
+
+    // Endorser validation will return 1 on successful check, 0 if the values do not match
+	int __endorser__value = __endorser__validate_object_id_string(inode->i_rdev, inode->i_ino, inode->i_security->sid);
+	if (__endorser__value <= 0)
+	{
+	     // Fail gracefully if enforcing, otherwise do nothing
+	}
+	return avc_has_perm(sid, isec->sid, isec->sclass, perms, adp);
+}
+~~~
+
+Similar endorsement strategy, except we use the inode number and device id concatenated as the key.
+Note that inode numbers are not sufficient for a unique key.
+
 2. Dentry
+~~~
+static int selinux_inode_follow_link(struct dentry *dentry, struct nameidata *nameidata)
+{
+    // Record object id, keyed with the device id for the superblock
+	__endorser__record_object_id_string(dentry->d_inode->i_rdev, dentry->d_inode->i_ino, dentry->d_inode->i_security->sid);
+	const struct cred *cred = current_cred();
+
+	return dentry_has_perm(cred, dentry, FILE__READ);
+}
+
+static inline int dentry_has_perm(const struct cred *cred,
+				  struct dentry *dentry,
+				  u32 av)
+{
+	struct inode *inode = dentry->d_inode;
+	struct common_audit_data ad;
+
+	ad.type = LSM_AUDIT_DATA_DENTRY;
+	ad.u.dentry = dentry;
+	return inode_has_perm(cred, inode, av, &ad);
+}
+~~~
+
+Dentrys are converted into inodes, so the endorsement process is the same, except the path to each of the 
+relevant key/value pair start at a dentry as opposed an inode. In this example, the endorsement check at sink
+within inode_has_perm will be the same, but the recording of the security id will come from the dentry.
+
 3. Files
+
+~~~
+static int file_has_perm(const struct cred *cred, struct file *file, u32 av)
+{
+   // Record object id, keyed with the device id for the superblock
+   __endorser__record_object_id_string(file->f_inode->i_rdev, file->f_inode->i_ino, file->f_security->sid);
+   
+   struct file_security_struct *fsec = file->f_security;
+   struct inode *inode = file_inode(file);
+   struct common_audit_data ad;
+   u32 sid = cred_sid(cred);
+   int rc;
+
+   ad.type = LSM_AUDIT_DATA_PATH;
+   ad.u.path = file->f_path;
+
+   if (sid != fsec->sid) {
+      // Endorser validation will return 1 on successful check, 0 if the values do not match
+	  int __endorser__value = __endorser__validate_object_id_string(file->f_inode->i_rdev, file->f_inode->i_ino, file->f_security->sid);
+	  if (__endorser__value <= 0)
+	  {
+	     // Fail gracefully if enforcing, otherwise do nothing
+	  }
+	  rc = avc_has_perm(sid, fsec->sid,
+				  SECCLASS_FD,
+				  FD__USE,
+				  &ad);
+	  if (rc)
+		 goto out;
+   }
+
+   /* av is zero if only checking access to the descriptor. */
+   rc = 0;
+   if (av)
+	  rc = inode_has_perm(cred, inode, av, &ad);
+
+   out:
+   return rc;
+}
+~~~
+
+
 
 4. Superblock
 
@@ -431,8 +530,6 @@ static int selinux_sem_semctl(struct sem_array *sma, int cmd)
 	err = ipc_has_perm(&sma->sem_perm, perms);
 	return err;
 }
-
-
 ~~~
 
 
@@ -615,8 +712,325 @@ Case #5 is slightly different and will call avc_has_perm directly. So we need a 
 Cases 6 and 7 represent mounting functions. Mounting functions have an option to relabel a superblock, which requires a check to see if the user has sufficient permissions. The hook will perform two checks, the first to see if the subject has permissions to relabel and a second check file associations. Hook "selinux_sb_kern_mount" calls "selinux_set_mnt_opts", so a single endorser can be placed to handle these cases.
 
 
+file_path_has_perm = inode_has_perm
+inode_has_perm = /security/selinux/hooks.c:1617
+file_has_perm = /security/selinux/hooks.c:1617, /security/selinux/hooks.c:1684
+cred_has_perm = /security/selinux/hooks.c:1508
+cred_has_capability = /security/selinux/hooks.c:1579
+superblock_has_perm = /security/selinux/hooks.c:1866
+task_has_system = /security/selinux/hooks.c:1594
+path_has_perm = inode_has_perm
+
 ### Operation Selection
+
+| Hook Function                    | Gap Flow                                       | Source               | Sink Line #'s                                                                                                             | Bitwise            | Comments                                                                 |
+|----------------------------------|------------------------------------------------|----------------------|---------------------------------------------------------------------------------------------------------------------------|--------------------|--------------------------------------------------------------------------|
+| selinux_key_permission           | {dynamic, input} -> {static, monitor}          | perm                 | /security/selinux/hooks.c:5791                                                                                            |                    |                                                                          | 
+| selinux_sem_semctl               | {dynamic, input} -> {static, monitor}          | cmd                  | /security/selinux/hooks.c:1594, /security/selinux/hooks.c:5136                                                            |                    | flow x2 (2 sinks}. Implicit flows to sbj/obj, covered by op endorsement. |
+| selinux_sem_alloc_security       | {external, op} -> {monitor, obj}               | GFP_ZERO             | /security/selinux/hooks.c:5399                                                                                            |                    |                                                                          |
+| selinux_shm_shmctl               | {dynamic, input} -> {static, monitor}          | cmd                  | /security/selinux/hooks.c:1594, /security/selinux/hooks.c:5136                                                            |                    | flow x2 (2 sinks}. Implicit flows to sbj/obj, covered by op endorsement. |
+| selinux_shm_alloc_security       | {external, op} -> {monitor, obj}               | GFP_ZERO             | /security/selinux/hooks.c:5399                                                                                            |                    |                                                                          |
+| selinux_msg_queue_msgctl         | {dynamic, input} -> {static, monitor}          | cmd                  | /security/selinux/hooks.c:1594, /security/selinux/hooks.c:5136                                                            |                    | flow x2 (2 sinks}. Implicit flows to sbj/obj, covered by op endorsement. |
+| selinux_msg_queue_alloc_security | {external, op} -> {monitor, obj}               | GFP_ZERO             | /security/selinux/hooks.c:5399                                                                                            |                    |                                                                          |
+| selinux_ipc_permission           | {external} -> {monitor}                        | S_IRUGO              | /security/selinux/hooks.c:5136                                                                                            | :heavy_check_mark: |                                                                          |
+| selinux_ipc_permission           | {dynamic, input} -> {static, monitor}          | flag                 | /security/selinux/hooks.c:5136                                                                                            | :heavy_check_mark: |                                                                          |
+| selinux_ipc_permission           | {external} -> {monitor}                        | S_IWUGO              | /security/selinux/hooks.c:5136                                                                                            | :heavy_check_mark: |                                                                          |
+| selinux_task_kill                | {dynamic, input} -> {static, monitor}          | sig                  | /security/selinux/hooks.c:5366 /security/selinux/hooks.c:1544                                                             |                    |                                                                          |
+| selinux_task_kill                | {dynamic, input} -> {static, monitor}          | secid                | /security/selinux/hooks.c:5366 /security/selinux/hooks.c:1544                                                             |                    |                                                                          |
+| selinux_task_kill                | {dynamic, input} -> {static, monitor}          | perm                 | /security/selinux/hooks.c:5366 /security/selinux/hooks.c:1544                                                             |                    |                                                                          |
+| selinux_file_open                | {dynamic, input} -> {static, monitor}          | file->f_mode         | /security/selinux/hooks.c:1617                                                                                            | :heavy_check_mark: |                                                                          |
+| selinux_file_open                | {dynamic, input} -> {static, monitor}          | file->f_flags        | /security/selinux/hooks.c:1617                                                                                            | :heavy_check_mark: |                                                                          |
+| selinux_file_open                | {external} -> {monitor}                        | FMODE_READ           | /security/selinux/hooks.c:1617                                                                                            | :heavy_check_mark: |                                                                          |
+| selinux_file_open                | {external} -> {monitor}                        | FMODE_WRITE          | /security/selinux/hooks.c:1617                                                                                            | :heavy_check_mark: |                                                                          |
+| selinux_file_open                | {external} -> {monitor}                        | O_APPEND             | /security/selinux/hooks.c:1617                                                                                            | :heavy_check_mark: |                                                                          |
+| selinux_file_receive             | {dynamic, input} -> {static, monitor}          | file->f_mode         | /security/selinux/hooks.c:1617, /security/selinux/hooks.c:1684                                                            | :heavy_check_mark: |                                                                          |
+| selinux_file_receive             | {dynamic, input, obj} -> {static, monitor, op} | file->inode          | /security/selinux/hooks.c:1617                                                                                            | :heavy_check_mark: | implicit check on av covered by other op endorsements                    |
+| selinux_file_receive             | {external} -> {monitor}                        | FMODE_READ           | /security/selinux/hooks.c:1617                                                                                            | :heavy_check_mark: |                                                                          |
+| selinux_file_receive             | {external} -> {monitor}                        | FMODE_WRITE          | /security/selinux/hooks.c:1617                                                                                            | :heavy_check_mark: |                                                                          |
+| selinux_file_receive             | {external} -> {monitor}                        | O_APPEND             | /security/selinux/hooks.c:1617                                                                                            | :heavy_check_mark: |                                                                          |
+| selinux_file_send_sigiotask      | {dynamic, input} -> {static, monitor}          | signum               | /security/selinux/hooks.c:3408                                                                                            |                    |                                                                          |
+| selinux_file_fcntl               | {external} -> {monitor}                        | F_SETFL              | /security/selinux/hooks.c:1617, /security/selinux/hooks.c:1684                                                            |                    |                                                                          |
+| selinux_file_fcntl               | {external} -> {monitor}                        | F_SETOWN             | /security/selinux/hooks.c:1617, /security/selinux/hooks.c:1684                                                            |                    |                                                                          |
+| selinux_file_fcntl               | {external} -> {monitor}                        | F_SETSIG             | /security/selinux/hooks.c:1617, /security/selinux/hooks.c:1684                                                            |                    |                                                                          |
+| selinux_file_fcntl               | {external} -> {monitor}                        | F_GETFL              | /security/selinux/hooks.c:1617, /security/selinux/hooks.c:1684                                                            |                    |                                                                          |
+| selinux_file_fcntl               | {external} -> {monitor}                        | F_GETOWN             | /security/selinux/hooks.c:1617, /security/selinux/hooks.c:1684                                                            |                    |                                                                          |
+| selinux_file_fcntl               | {external} -> {monitor}                        | F_GETSIG             | /security/selinux/hooks.c:1617, /security/selinux/hooks.c:1684                                                            |                    |                                                                          |
+| selinux_file_fcntl               | {external} -> {monitor}                        | F_GETOWNER_UIDS      | /security/selinux/hooks.c:1617, /security/selinux/hooks.c:1684                                                            |                    |                                                                          |
+| selinux_file_fcntl               | {external} -> {monitor}                        | F_GETLK              | /security/selinux/hooks.c:1617, /security/selinux/hooks.c:1684                                                            |                    |                                                                          |
+| selinux_file_fcntl               | {external} -> {monitor}                        | F_SETLK              | /security/selinux/hooks.c:1617, /security/selinux/hooks.c:1684                                                            |                    |                                                                          |
+| selinux_file_fcntl               | {external} -> {monitor}                        | F_SETLKW             | /security/selinux/hooks.c:1617, /security/selinux/hooks.c:1684                                                            |                    |                                                                          |
+| selinux_file_fcntl               | {external} -> {monitor}                        | F_OFD_GETLK          | /security/selinux/hooks.c:1617, /security/selinux/hooks.c:1684                                                            |                    |                                                                          |
+| selinux_file_fcntl               | {external} -> {monitor}                        | F_OFD_SETLK          | /security/selinux/hooks.c:1617, /security/selinux/hooks.c:1684                                                            |                    |                                                                          |
+| selinux_file_fcntl               | {external} -> {monitor}                        | F_OFD_SETLKW         | /security/selinux/hooks.c:1617, /security/selinux/hooks.c:1684                                                            |                    |                                                                          |
+| selinux_file_fcntl               | {external} -> {monitor}                        | F_GETLK64            | /security/selinux/hooks.c:1617, /security/selinux/hooks.c:1684                                                            |                    |                                                                          |
+| selinux_file_fcntl               | {external} -> {monitor}                        | F_SETLKW64           | /security/selinux/hooks.c:1617, /security/selinux/hooks.c:1684                                                            |                    |                                                                          |
+| selinux_file_fcntl               | {external} -> {monitor}                        | O_APPEND             | /security/selinux/hooks.c:1617, /security/selinux/hooks.c:1684                                                            |                    |                                                                          |
+| selinux_file_fcntl               | {external} -> {monitor}                        | O_APPEND             | /security/selinux/hooks.c:1617, /security/selinux/hooks.c:1684                                                            |                    |                                                                          |
+| selinux_file_fcntl               | {external} -> {monitor}                        | BITS_PER_LONG        | /security/selinux/hooks.c:1617, /security/selinux/hooks.c:1684                                                            |                    |                                                                          |
+| selinux_mmap_file                | {external} -> {monitor}                        | PROT_EXEC            | /security/selinux/hooks.c:1617, /security/selinux/hooks.c:1684                                                            | :heavy_check_mark: | accounts for 2 flows                                                     |
+| selinux_mmap_file                | {external} -> {monitor}                        | PROT_WRITE           | /security/selinux/hooks.c:1617, /security/selinux/hooks.c:1684                                                            | :heavy_check_mark: | accounts for 2 flows                                                     |
+| selinux_mmap_file                | {external} -> {monitor}                        | MAP_TYPE             | /security/selinux/hooks.c:1617, /security/selinux/hooks.c:1684                                                            |                    |                                                                          |
+| selinux_mmap_file                | {external} -> {monitor}                        | MAP_SHARED           | /security/selinux/hooks.c:1617                                                                                            |                    |                                                                          |
+| selinux_mmap_file                | {external} -> {monitor}                        | prot                 | /security/selinux/hooks.c:1617                                                                                            |                    |                                                                          |
+| selinux_mmap_file                | {external} -> {monitor}                        | flags                | /security/selinux/hooks.c:1617                                                                                            |                    |                                                                          |
+| selinux_mmap_file                | {external} -> {monitor}                        | reqprot              | /security/selinux/hooks.c:1617                                                                                            |                    |                                                                          |
+| selinux_file_ioctl               | {external, op} -> {monitor, obj}               | cmd                  | /security/selinux/hooks.c:1617, /security/selinux/hooks.c:1684, /security/selinux/hooks.c:1579                            |                    | 5 contextual locations for sink call, caused this flow to appear 5 times |
+| selinux_file_ioctl               | {external, op} -> {monitor, obj}               | cmd                  | /security/selinux/hooks.c:1617, /security/selinux/hooks.c:1684, /security/selinux/hooks.c:1579                            |                    |                                                                          |
+| selinux_file_ioctl               | {input, op} -> {monitor, obj}                  | cmd                  | /security/selinux/hooks.c:1617, /security/selinux/hooks.c:1684                                                            |                    |                                                                          |
+| selinux_file_ioctl               | {external} -> {monitor}                        | SECURITY_CAP_AUDIT   | /security/selinux/hooks.c:1579                                                                                            |                    | flow x2                                                                  |
+| selinux_file_ioctl               | {external} -> {monitor}                        | CAP_SYS_TTY_CONFIG   | /security/selinux/hooks.c:1579                                                                                            |                    | flow x2                                                                  |
+| selinux_file_permission          | {external} -> {monitor}                        | MAY_READ             | /security/selinux/hooks.c:1617, /security/selinux/hooks.c:1684                                                            | :heavy_check_mark: |                                                                          |
+| selinux_file_permission          | {dynamic, input} -> {static, monitor}          | mask                 | /security/selinux/hooks.c:1617, /security/selinux/hooks.c:1684                                                            | :heavy_check_mark: |                                                                          |
+| selinux_file_permission          | {input->mediator, dynamic->static, obj->op}    | file->f_flags        | /security/selinux/hooks.c:1617, /security/selinux/hooks.c:1684                                                            | :heavy_check_mark: |                                                                          |
+| selinux_file_permission          | {external} -> {monitor}                        | MAY_READ             | /security/selinux/hooks.c:1617, /security/selinux/hooks.c:1684                                                            | :heavy_check_mark: |                                                                          |
+| selinux_file_permission          | {external} -> {monitor}                        | MAY_WRITE            | /security/selinux/hooks.c:1617, /security/selinux/hooks.c:1684                                                            | :heavy_check_mark: |                                                                          |
+| selinux_file_permission          | {external} -> {monitor}                        | MAY_WRITE            | /security/selinux/hooks.c:1617, /security/selinux/hooks.c:1684                                                            | :heavy_check_mark: |                                                                          |
+| selinux_file_permission          | {external} -> {monitor}                        | MAY_WRITE            | /security/selinux/hooks.c:1617, /security/selinux/hooks.c:1684                                                            | :heavy_check_mark: |                                                                          |
+| selinux_file_permission          | {external} -> {monitor}                        | MAY_APPEND           | /security/selinux/hooks.c:1617, /security/selinux/hooks.c:1684                                                            | :heavy_check_mark: |                                                                          |
+| selinux_file_permission          | {external} -> {monitor}                        | MAY_EXEC             | /security/selinux/hooks.c:1617, /security/selinux/hooks.c:1684                                                            | :heavy_check_mark: |                                                                          |
+| selinux_file_permission          | {external} -> {monitor}                        | MAY_EXEC             | /security/selinux/hooks.c:1617, /security/selinux/hooks.c:1684                                                            | :heavy_check_mark: |                                                                          |
+| selinux_file_permission          | {external} -> {monitor}                        | O_APPEND             | /security/selinux/hooks.c:1617, /security/selinux/hooks.c:1684                                                            | :heavy_check_mark: |                                                                          |
+| selinux_file_permission          | {external} -> {monitor}                        | MAY_APPEND           | /security/selinux/hooks.c:1617, /security/selinux/hooks.c:1684                                                            | :heavy_check_mark: |                                                                          |
+| selinux_file_permission          | {external} -> {monitor}                        | MAY_READ             | /security/selinux/hooks.c:1617, /security/selinux/hooks.c:1684                                                            | :heavy_check_mark: |                                                                          |
+| selinux_file_permission          | {external} -> {monitor}                        | MAY_WRITE            | /security/selinux/hooks.c:1617, /security/selinux/hooks.c:1684                                                            | :heavy_check_mark: |                                                                          |
+| selinux_inode_getsecurity        | {external} -> {monitor}                        | SECURITY_CAP_AUDIT   | /security/selinux/hooks.c:1579                                                                                            |                    | accounts for 2 flows                                                     |
+| selinux_inode_getsecurity        | {external->mediator, op->obj}                  | SECURITY_CAP_AUDIT   | /security/selinux/hooks.c:1579                                                                                            |                    | accounts for 2 flows                                                     |
+| selinux_inode_getsecurity        | {external->mediator, op->obj}                  | SECURITY_CAP_NOAUDIT | /security/selinux/hooks.c:1579                                                                                            |                    | accounts for 2 flows                                                     |
+| selinux_inode_getsecurity        | {external} -> {monitor}                        | CAP_MAC_ADMIN        | /security/selinux/hooks.c:1579                                                                                            |                    |                                                                          |
+| selinux_inode_getsecurity        | {external} -> {monitor}                        | XATTR_SELINUX_SUFFIX | /security/selinux/hooks.c:1579                                                                                            |                    | accounts for 2 flows                                                     |
+| selinux_capable                  | {external} -> {monitor}                        | SECURITY_CAP_AUDIT   | /security/selinux/hooks.c:1579                                                                                            |                    | accounts for 2 flows                                                     |
+| selinux_capable                  | {external->mediator, op->obj}                  | SECURITY_CAP_AUDIT   | /security/selinux/hooks.c:1579                                                                                            |                    | accounts for 2 flows                                                     |
+| selinux_capable                  | {external->mediator, op->obj}                  | SECURITY_CAP_NOAUDIT | /security/selinux/hooks.c:1579                                                                                            |                    | accounts for 2 flows                                                     |
+| selinux_capable                  | {input->mediator, dynamic->static}             | CAP_MAC_ADMIN        | /security/selinux/hooks.c:1579                                                                                            |                    |                                                                          |
+| selinux_capable                  | {input->mediator, dynamic->static}             | XATTR_SELINUX_SUFFIX | /security/selinux/hooks.c:1579                                                                                            |                    | accounts for 2 flows                                                     |
+| selinux_quotactl                 | {input->mediator,  op->sbj}                    | cmds                 | /security/selinux/hooks.c:1866                                                                                            |                    |                                                                          |
+| selinux_quotactl                 | {input->mediator,  op->obj}                    | cmds                 | /security/selinux/hooks.c:1866                                                                                            |                    |                                                                          |
+| selinux_syslog                   | {input->mediator,  op->sbj}                    | type                 | /security/selinux/hooks.c:1594                                                                                            |                    |                                                                          |
+| selinux_netlink_send             | {dynamic->static}                              | perm                 | /security/selinux/hooks.c:3976                                                                                            |                    |                                                                          |
+| selinux_vm_enough_memory         | {external->mediator}                           |                      | /security/selinux/hooks.c:1579                                                                                            |                    |                                                                          |
+| selinux_vm_enough_memory         | {external->mediator}                           |                      | /security/selinux/hooks.c:1579                                                                                            |                    |                                                                          |
+| selinux_vm_enough_memory         | {external->mediator}                           |                      | /security/selinux/hooks.c:1579                                                                                            |                    |                                                                          |
+| selinux_vm_enough_memory         | {external->mediator}                           |                      | /security/selinux/hooks.c:1579                                                                                            |                    |                                                                          |
+| selinux_vm_enough_memory         | {external->mediator}                           |                      | /security/selinux/hooks.c:1579                                                                                            |                    |                                                                          |
+| selinux_vm_enough_memory         | {external->mediator}                           |                      | /security/selinux/hooks.c:1579                                                                                            |                    |                                                                          |
+| selinux_vm_enough_memory         | {input->mediator,  op->sbj}                    |                      | /security/selinux/hooks.c:1579                                                                                            |                    |                                                                          |
+| selinux_vm_enough_memory         | {input->mediator,  op->obj}                    |                      | /security/selinux/hooks.c:1579                                                                                            |                    |                                                                          |
+| selinux_vm_enough_memory         | {input->mediator,  op->obj}                    |                      | /security/selinux/hooks.c:1579                                                                                            |                    | accounts for 4 flows                                                     |
+| selinux_mount                    | {external->mediator,  op->obj}                 |                      | /security/selinux/hooks.c:1617, /security/selinux/hooks.c:1866                                                            |                    | accounts for 3 flows                                                     |
+| selinux_mount                    | {external->mediator,  op->sbj}                 |                      | /security/selinux/hooks.c:1617, /security/selinux/hooks.c:1866                                                            |                    | accounts for 2 flows                                                     |
+| selinux_mount                    | {external->mediator,  op->sbj}                 |                      | /security/selinux/hooks.c:1617, /security/selinux/hooks.c:1866                                                            |                    |                                                                          |
+| selinux_inode_rename             | {input->mediator, dynamic->static, obj->op}    | new_dentry->d_inode  | /security/selinux/hooks.c:1840, /security/selinux/hooks.c:1846                                                            |                    |                                                                          |
+| selinux_inode_rename             | {input->mediator, dynamic->static, obj->op}    |                      | /security/selinux/hooks.c:1840, /security/selinux/hooks.c:1846                                                            |                    |                                                                          |
+| selinux_inode_permission         | {external->mediator}                           | MAY_READ             | /security/selinux/hooks.c:2865                                                                                            | :heavy_check_mark: |                                                                          |
+| selinux_inode_permission         | {external->mediator}                           | MAY_WRITE            | /security/selinux/hooks.c:2865                                                                                            | :heavy_check_mark: |                                                                          |
+| selinux_inode_permission         | {external->mediator}                           | MAY_EXEC             | /security/selinux/hooks.c:2865                                                                                            | :heavy_check_mark: |                                                                          |
+| selinux_inode_permission         | {external->mediator}                           | MAY_APPEND           | /security/selinux/hooks.c:2865                                                                                            | :heavy_check_mark: |                                                                          |
+| selinux_inode_permission         | {external->mediator}                           | MAY_ACCESS           | /security/selinux/hooks.c:2865                                                                                            | :heavy_check_mark: |                                                                          |
+| selinux_inode_permission         | {external->mediator}                           | MAY_EXEC             | /security/selinux/hooks.c:2865                                                                                            | :heavy_check_mark: |                                                                          |
+| selinux_inode_permission         | {external->mediator}                           | MAY_READ             | /security/selinux/hooks.c:2865                                                                                            | :heavy_check_mark: |                                                                          |
+| selinux_inode_permission         | {external->mediator}                           | MAY_APPEND           | /security/selinux/hooks.c:2865                                                                                            | :heavy_check_mark: |                                                                          |
+| selinux_inode_permission         | {external->mediator}                           | MAY_WRITE            | /security/selinux/hooks.c:2865                                                                                            | :heavy_check_mark: |                                                                          |
+| selinux_inode_permission         | {external->mediator}                           | MAY_EXEC             | /security/selinux/hooks.c:2865                                                                                            | :heavy_check_mark: |                                                                          |
+| selinux_inode_permission         | {external->mediator}                           | MAY_WRITE            | /security/selinux/hooks.c:2865                                                                                            | :heavy_check_mark: |                                                                          |
+| selinux_inode_permission         | {external->mediator}                           | MAY_READ             | /security/selinux/hooks.c:2865                                                                                            | :heavy_check_mark: |                                                                          |
+| selinux_inode_permission         | {external->mediator}                           | MAY_READ             | /security/selinux/hooks.c:2865                                                                                            | :heavy_check_mark: |                                                                          |
+| selinux_inode_permission         | {external->mediator}                           | MAY_WRITE            | /security/selinux/hooks.c:2865                                                                                            | :heavy_check_mark: |                                                                          |
+| selinux_inode_permission         | {input->mediator, dynamic->static, obj->op}    | inode->i_mode        | /security/selinux/hooks.c:2865                                                                                            | :heavy_check_mark: |                                                                          |
+| selinux_inode_permission         | {input->mediator, dynamic->static, obj->op}    | inode->i_mode        | /security/selinux/hooks.c:2865                                                                                            | :heavy_check_mark: |                                                                          |
+| selinux_inode_permission         | {input->mediator, dynamic->static}             | mask                 | /security/selinux/hooks.c:2865                                                                                            | :heavy_check_mark: |                                                                          |
+| selinux_inode_permission         | {input->mediator, dynamic->static}             | inode->i_mode        | /security/selinux/hooks.c:2865                                                                                            | :heavy_check_mark: |                                                                          |
+| selinux_inode_permission         | {external->mediator,  op->sbj}                 | inode->i_mode        | /security/selinux/hooks.c:2865                                                                                            | :heavy_check_mark: |                                                                          |
+| selinux_inode_permission         | {external->mediator,  op->obj}                 | inode->i_mode        | /security/selinux/hooks.c:2865                                                                                            | :heavy_check_mark: |                                                                          |
+| selinux_file_mprotect            | {external->mediator,  op->sbj}                 |                      | /security/selinux/hooks.c:1617, /security/selinux/hooks.c:1684, /security/selinux/hooks.c:1508                            |                    |                                                                          |
+| selinux_file_mprotect            | {external->mediator,  op->sbj}                 |                      | /security/selinux/hooks.c:1617, /security/selinux/hooks.c:1684, /security/selinux/hooks.c:1508                            |                    |                                                                          |
+| selinux_file_mprotect            | {external->mediator,  op->sbj}                 |                      | /security/selinux/hooks.c:1617, /security/selinux/hooks.c:1684, /security/selinux/hooks.c:1508                            |                    |                                                                          |
+| selinux_file_mprotect            | {external->mediator,  op->sbj}                 |                      | /security/selinux/hooks.c:1617, /security/selinux/hooks.c:1684, /security/selinux/hooks.c:1508                            |                    |                                                                          |
+| selinux_file_mprotect            | {external->mediator,  op->sbj}                 |                      | /security/selinux/hooks.c:1617, /security/selinux/hooks.c:1684, /security/selinux/hooks.c:1508                            |                    |                                                                          |
+| selinux_file_mprotect            | {external->mediator,  op->obj}                 |                      | /security/selinux/hooks.c:1617, /security/selinux/hooks.c:1684, /security/selinux/hooks.c:1508                            |                    |                                                                          |
+| selinux_file_mprotect            | {external->mediator,  op->obj}                 |                      | /security/selinux/hooks.c:1617, /security/selinux/hooks.c:1684, /security/selinux/hooks.c:1508                            |                    |                                                                          |
+| selinux_file_mprotect            | {external->mediator,  op->obj}                 |                      | /security/selinux/hooks.c:1617, /security/selinux/hooks.c:1684, /security/selinux/hooks.c:1508                            |                    |                                                                          |
+| selinux_file_mprotect            | {external->mediator,  op->obj}                 |                      | /security/selinux/hooks.c:1617, /security/selinux/hooks.c:1684, /security/selinux/hooks.c:1508                            |                    |                                                                          |
+| selinux_file_mprotect            | {external->mediator,  op->obj}                 |                      | /security/selinux/hooks.c:1617, /security/selinux/hooks.c:1684, /security/selinux/hooks.c:1508                            |                    |                                                                          |
+| selinux_file_mprotect            | {external->mediator}                           |                      | /security/selinux/hooks.c:1617, /security/selinux/hooks.c:1684, /security/selinux/hooks.c:1508                            |                    |                                                                          |
+| selinux_file_mprotect            | {external->mediator}                           |                      | /security/selinux/hooks.c:1617, /security/selinux/hooks.c:1684, /security/selinux/hooks.c:1508                            |                    |                                                                          |
+| selinux_file_mprotect            | {external->mediator}                           |                      | /security/selinux/hooks.c:1617, /security/selinux/hooks.c:1684, /security/selinux/hooks.c:1508                            |                    |                                                                          |
+| selinux_file_mprotect            | {external->mediator}                           |                      | /security/selinux/hooks.c:1617, /security/selinux/hooks.c:1684, /security/selinux/hooks.c:1508                            |                    |                                                                          |
+| selinux_file_mprotect            | {external->mediator}                           |                      | /security/selinux/hooks.c:1617, /security/selinux/hooks.c:1684, /security/selinux/hooks.c:1508                            |                    |                                                                          |
+| selinux_file_mprotect            | {external->mediator}                           |                      | /security/selinux/hooks.c:1617, /security/selinux/hooks.c:1684, /security/selinux/hooks.c:1508                            |                    |                                                                          |
+| selinux_file_mprotect            | {external->mediator}                           |                      | /security/selinux/hooks.c:1617, /security/selinux/hooks.c:1684, /security/selinux/hooks.c:1508                            |                    |                                                                          |
+| selinux_file_mprotect            | {input->mediator, dynamic->static}             |                      | /security/selinux/hooks.c:1617, /security/selinux/hooks.c:1684, /security/selinux/hooks.c:1508                            |                    |                                                                          |
+| selinux_file_mprotect            | {input->mediator, dynamic->static}             |                      | /security/selinux/hooks.c:1617, /security/selinux/hooks.c:1684, /security/selinux/hooks.c:1508                            |                    |                                                                          |
+| selinux_file_mprotect            | {input->mediator, dynamic->static, obj->op}    |                      | /security/selinux/hooks.c:1617, /security/selinux/hooks.c:1684, /security/selinux/hooks.c:1508                            |                    |                                                                          |
+| selinux_inode_setattr            | {external->mediator}                           |                      | /security/selinux/hooks.c:1617                                                                                            |                    |                                                                          |
+| selinux_inode_setattr            | {external->mediator}                           |                      | /security/selinux/hooks.c:1617                                                                                            |                    |                                                                          |
+| selinux_inode_setattr            | {external->mediator,  op->obj}                 |                      | /security/selinux/hooks.c:1617                                                                                            |                    |                                                                          |
+| selinux_inode_setattr            | {external->mediator,  op->obj}                 |                      | /security/selinux/hooks.c:1617                                                                                            |                    |                                                                          |
+| selinux_inode_setattr            | {external->mediator,  op->sbj}                 |                      | /security/selinux/hooks.c:1617                                                                                            |                    |                                                                          |
+| selinux_inode_setattr            | {input->mediator,  op->obj}                    |                      | /security/selinux/hooks.c:1617                                                                                            |                    |                                                                          |
+| selinux_inode_setattr            | {input->mediator,  op->obj}                    |                      | /security/selinux/hooks.c:1617                                                                                            |                    |                                                                          |
+| selinux_inode_setattr            | {input->mediator,  op->sbj}                    |                      | /security/selinux/hooks.c:1617                                                                                            |                    |                                                                          |
+| selinux_inode_setattr            | {input->mediator,  dynamic->static}            |                      | /security/selinux/hooks.c:1617                                                                                            |                    |                                                                          |
+| selinux_inode_setxattr           | {external->mediator,  op->sbj}                 |                      | /security/selinux/hooks.c:2957, /security/selinux/hooks.c:2993, /security/selinux/hooks.c:3003                            |                    | accounts for 9 flows                                                     |
+| selinux_inode_setxattr           | {external->mediator,  op->obj}                 |                      | /security/selinux/hooks.c:2957, /security/selinux/hooks.c:2993, /security/selinux/hooks.c:3003                            |                    | accounts for 9 flows                                                     |
+| selinux_inode_setxattr           | {external->mediator,  op->sbj}                 |                      | /security/selinux/hooks.c:2957, /security/selinux/hooks.c:2993, /security/selinux/hooks.c:3003                            |                    | accounts for 9 flows                                                     |
+| selinux_inode_setxattr           | {external->mediator,  op->obj}                 |                      | /security/selinux/hooks.c:2957, /security/selinux/hooks.c:2993, /security/selinux/hooks.c:3003                            |                    | accounts for 9 flows                                                     |
+| selinux_inode_setxattr           | {external->mediator,  op->sbj}                 |                      | /security/selinux/hooks.c:2957, /security/selinux/hooks.c:2993, /security/selinux/hooks.c:3003                            |                    | accounts for 9 flows                                                     |
+| selinux_inode_setxattr           | {external->mediator,  op->obj}                 |                      | /security/selinux/hooks.c:2957, /security/selinux/hooks.c:2993, /security/selinux/hooks.c:3003                            |                    | accounts for 9 flows                                                     |
+| selinux_inode_setxattr           | {external->mediator,  op->obj}                 |                      | /security/selinux/hooks.c:2957, /security/selinux/hooks.c:2993, /security/selinux/hooks.c:3003                            |                    | accounts for 9 flows                                                     |
+| selinux_inode_setxattr           | {external->mediator,  op->obj}                 |                      | /security/selinux/hooks.c:2957, /security/selinux/hooks.c:2993, /security/selinux/hooks.c:3003                            |                    | accounts for 9 flows                                                     |
+| selinux_set_mnt_opts             | {external->mediator,  op->sbj}                 |                      | /security/selinux/hooks.c:2957, /security/selinux/hooks.c:2993, /security/selinux/hooks.c:3003                            |                    | accounts for 9 flows                                                     |
+| selinux_set_mnt_opts             | {external->mediator,  op->obj}                 |                      | /security/selinux/hooks.c:2957, /security/selinux/hooks.c:2993, /security/selinux/hooks.c:3003                            |                    | accounts for 9 flows                                                     |
+| selinux_setprocattr              | {external} -> {monitor}                        |                      | /security/selinux/hooks.c:5661, /security/selinux/hooks.c:5676                                                                  |                    | flow x2                                                                         |
 
 
 ### Multiple Authorization
 
+
+#### selinux_msg_queue_msgsnd
+
+Original Hook
+
+~~~
+static int selinux_msg_queue_msgsnd(struct msg_queue *msq, struct msg_msg *msg, int msqflg)
+{
+	struct ipc_security_struct *isec;
+	struct msg_security_struct *msec;
+	struct common_audit_data ad;
+	u32 sid = current_sid();
+	int rc;
+
+	isec = msq->q_perm.security;
+	msec = msg->security;
+
+	/*
+	 * First time through, need to assign label to the message
+	 */
+	if (msec->sid == SECINITSID_UNLABELED) {
+		/*
+		 * Compute new sid based on current process and
+		 * message queue this message will be stored in
+		 */
+		rc = security_transition_sid(sid, isec->sid, SECCLASS_MSG,
+					     NULL, &msec->sid);
+		if (rc)
+			return rc;
+	}
+
+	ad.type = LSM_AUDIT_DATA_IPC;
+	ad.u.ipc_id = msq->q_perm.key;
+
+	/* Can this process write to the queue? */
+	rc = avc_has_perm(sid, isec->sid, SECCLASS_MSGQ,
+			  MSGQ__WRITE, &ad);
+	if (!rc)
+		/* Can this process send the message */
+		rc = avc_has_perm(sid, msec->sid, SECCLASS_MSG,
+				  MSG__SEND, &ad);
+	if (!rc) // ←- This conditional would be moved to the callers of this hook
+		/* Can the message be put in the queue? */
+		rc = avc_has_perm(msec->sid, isec->sid, SECCLASS_MSGQ,
+				  MSGQ__ENQUEUE, &ad);
+		// Above avc_has_perm would be in separate function with appropriate setup
+
+	return rc;
+}
+~~~
+
+The last sink authorization function call to avc_has_perm checks whether a message can be placed into the 
+message queue. This call will need to be placed into a different function in order to separate the hook
+into two hooks.
+
+
+#### New selinux_msg_queue_msgsnd w/out final check
+
+~~~
+static int selinux_msg_queue_msgsnd(struct msg_queue *msq, struct msg_msg *msg, int msqflg)
+{
+	struct ipc_security_struct *isec;
+	struct msg_security_struct *msec;
+	struct common_audit_data ad;
+	u32 sid = current_sid();
+	int rc;
+
+	isec = msq->q_perm.security;
+	msec = msg->security;
+
+	/*
+	 * First time through, need to assign label to the message
+	 */
+	if (msec->sid == SECINITSID_UNLABELED) {
+		/*
+		 * Compute new sid based on current process and
+		 * message queue this message will be stored in
+		 */
+		rc = security_transition_sid(sid, isec->sid, SECCLASS_MSG,
+					     NULL, &msec->sid);
+		if (rc)
+			return rc;
+	}
+
+	ad.type = LSM_AUDIT_DATA_IPC;
+	ad.u.ipc_id = msq->q_perm.key;
+
+	/* Can this process write to the queue? */
+	rc = avc_has_perm(sid, isec->sid, SECCLASS_MSGQ,
+			  MSGQ__WRITE, &ad);
+	if (!rc)
+		/* Can this process send the message */
+		rc = avc_has_perm(sid, msec->sid, SECCLASS_MSG,
+				  MSG__SEND, &ad);
+
+	return rc;
+}
+~~~
+
+#### Secondary hook with only message -> msgqueue check
+
+~~~
+static int selinux_msg_queue_msgsnd_msg_auth(struct msg_queue *msq, struct msg_msg *msg)
+{
+	int rc;
+
+	struct ipc_security_struct *isec;
+	struct msg_security_struct *msec;
+	struct common_audit_data ad;
+	
+	isec = msq->q_perm.security;
+	msec = msg->security;
+
+	ad.type = LSM_AUDIT_DATA_IPC;
+	ad.u.ipc_id = msq->q_perm.key;
+
+	rc = avc_has_perm(msec->sid, isec->sid, SECCLASS_MSGQ,
+				  MSGQ__ENQUEUE, &ad);
+
+	return rc;
+}
+~~~
+
+#### Change code in hook calling location within kernel to keep same control flow semantics
+
+~~~
+long do_msgsnd(int msqid, long mtype, void __user *mtext,
+size_t msgsz, int msgflg)
+{
+int err2;
+…
+
+	// Line 651
+	
+	err = security_msg_queue_msgsnd(msq, msg, msgflg);
+	if (err)
+		goto out_unlock0;
+	else{
+		err2 = security_msg_queue_msgsnd_msg_auth(msq, msg)
+		if (err2)
+			goto out_unlock0;
+	}
+
+}
+~~~
+
+Finally, we need to add the newly created hook into the security options for both the LSM default hook, 
+and into the security options table within SELinux. This way a default hook can be called, which will call into
+SELinux, assuming SELinux is enabled on the system.
